@@ -24,7 +24,9 @@ type Service struct {
 
 	hashToTorrent   map[metainfo.Hash]*activeDownload
 	hashToTorrentMu sync.RWMutex
-	lifecycleMu     sync.Mutex
+	torrentOpsMu    sync.Mutex
+	torrentOps      map[metainfo.Hash]chan struct{}
+	pendingOps      sync.WaitGroup
 	monitors        sync.WaitGroup
 
 	monitorContext context.Context
@@ -53,6 +55,7 @@ func NewService(
 		unpackDataDir:   unpackDataDir,
 		startedAt:       startedAt,
 		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
+		torrentOps:      make(map[metainfo.Hash]chan struct{}),
 		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 
@@ -92,9 +95,10 @@ func NewService(
 }
 
 func (r *Service) Close() {
-	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
-
+	r.torrentOpsMu.Lock()
 	r.stopMonitors()
+	r.torrentOpsMu.Unlock()
+
+	r.pendingOps.Wait()
 	r.monitors.Wait()
 }

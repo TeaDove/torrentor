@@ -18,7 +18,7 @@ func (r *Service) restartDownloadForAllTorrents(ctx context.Context) error {
 		return errors.Wrap(err, "list saved torrents")
 	}
 
-	for hash := range hashes {
+	for _, hash := range hashes {
 		if ctx.Err() != nil {
 			return errors.Wrap(ctx.Err(), "restore torrents")
 		}
@@ -32,7 +32,7 @@ func (r *Service) restartDownloadForAllTorrents(ctx context.Context) error {
 	return nil
 }
 
-func (r *Service) savedTorrentHashes(ctx context.Context) (map[metainfo.Hash]struct{}, error) {
+func (r *Service) savedTorrentHashes(ctx context.Context) ([]metainfo.Hash, error) {
 	records, err := os.ReadDir(r.metadataDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "list saved metadata")
@@ -43,50 +43,74 @@ func (r *Service) savedTorrentHashes(ctx context.Context) (map[metainfo.Hash]str
 		return nil, errors.Wrap(err, "list torrent directories")
 	}
 
-	hashes := make(map[metainfo.Hash]struct{}, len(records)+len(torrentDirectories))
+	seen := make(map[metainfo.Hash]struct{}, len(records)+len(torrentDirectories))
+	hashes := make([]metainfo.Hash, 0, len(records)+len(torrentDirectories))
 
 	for _, record := range records {
-		if !record.IsDir() && strings.HasSuffix(record.Name(), torrentFileSuffix) {
-			addSavedHash(ctx, hashes, strings.TrimSuffix(record.Name(), torrentFileSuffix))
+		suffix := torrentFileSuffix
+		if record.IsDir() {
+			suffix = deletionSuffix
+		}
+
+		hashString, ok := strings.CutSuffix(record.Name(), suffix)
+		if ok {
+			hashes = appendSavedHash(ctx, hashes, seen, hashString)
 		}
 	}
 
 	for _, record := range torrentDirectories {
 		if record.IsDir() && !strings.HasPrefix(record.Name(), ".") {
-			addSavedHash(ctx, hashes, record.Name())
+			hashes = appendSavedHash(ctx, hashes, seen, record.Name())
 		}
 	}
 
 	return hashes, nil
 }
 
-func addSavedHash(ctx context.Context, hashes map[metainfo.Hash]struct{}, value string) {
+func appendSavedHash(
+	ctx context.Context,
+	hashes []metainfo.Hash,
+	seen map[metainfo.Hash]struct{},
+	value string,
+) []metainfo.Hash {
 	var hash metainfo.Hash
 
 	err := hash.FromHexString(value)
 	if err != nil {
 		zerolog.Ctx(ctx).Warn().Err(err).Msg("torrent.restore.invalid.hash")
 
-		return
+		return hashes
 	}
 
-	hashes[hash] = struct{}{}
+	_, exists := seen[hash]
+	if exists {
+		return hashes
+	}
+
+	seen[hash] = struct{}{}
+
+	return append(hashes, hash)
 }
 
 func (r *Service) restoreTorrent(ctx context.Context, infoHash metainfo.Hash) error {
-	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
-
-	r.hashToTorrentMu.RLock()
-	_, exists := r.hashToTorrent[infoHash]
-	r.hashToTorrentMu.RUnlock()
-
-	if exists {
-		return nil
+	release, err := r.beginTorrentOperation(ctx, infoHash)
+	if err != nil {
+		return errors.Wrap(err, "restore torrent")
 	}
 
-	if ctx.Err() != nil {
-		return errors.Wrap(ctx.Err(), "restore torrent")
+	defer release()
+
+	pending, err := r.deletionPending(infoHash)
+	if err != nil {
+		return errors.Wrap(err, "check pending deletion")
+	}
+
+	if pending {
+		return errors.Wrap(r.finishDeletion(infoHash), "retry pending deletion")
+	}
+
+	if r.activeTorrent(infoHash) != nil {
+		return nil
 	}
 
 	metadata, err := metainfo.LoadFromFile(r.metadataPath(infoHash))
@@ -123,7 +147,7 @@ func (r *Service) restoreLegacyTorrent(ctx context.Context, infoHash metainfo.Ha
 		return errors.Wrap(err, "inspect legacy torrent directory")
 	}
 
-	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	metadataCtx, cancel := r.newMetadataContext(ctx)
 	defer cancel()
 
 	torrentObj, err := r.torrentSupplier.GetTorrentByInfoHash(metadataCtx, infoHash)
@@ -131,21 +155,7 @@ func (r *Service) restoreLegacyTorrent(ctx context.Context, infoHash metainfo.Ha
 		return errors.Wrap(err, "resolve legacy torrent metadata")
 	}
 
-	metadata := torrentObj.Metainfo()
+	_, err = r.registerResolvedTorrent(ctx, infoHash, torrentObj)
 
-	err = r.storeMetadata(ctx, infoHash, metadata)
-	if err != nil {
-		torrentObj.Drop()
-
-		return errors.Wrap(err, "save legacy torrent metadata")
-	}
-
-	_, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC())
-	if err != nil {
-		torrentObj.Drop()
-
-		return errors.Wrap(err, "start legacy torrent")
-	}
-
-	return nil
+	return errors.Wrap(err, "resume legacy torrent")
 }

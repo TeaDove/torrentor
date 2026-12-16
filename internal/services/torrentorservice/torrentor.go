@@ -5,46 +5,85 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 	"github.com/teadove/teasutils/utils/convutils"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/suppliers/torrentsupplier"
 )
 
 const metadataTimeout = 10 * time.Second
 
 func (r *Service) DownloadAndSaveFromMagnet(ctx context.Context, magnetLink string) (*dto.TorrentEntity, error) {
-	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
-
-	err := r.monitorContext.Err()
+	spec, err := torrent.TorrentSpecFromMagnetUri(magnetLink)
 	if err != nil {
-		return nil, errors.Wrap(err, "torrent service stopped")
+		return nil, errors.Wrap(err, "parse magnet")
 	}
 
-	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	infoHash := torrentsupplier.SpecInfoHash(spec)
+
+	release, err := r.beginTorrentOperation(ctx, infoHash)
+	if err != nil {
+		return nil, errors.Wrap(err, "start magnet download")
+	}
+
+	defer release()
+
+	err = r.checkNotDeleting(infoHash)
+	if err != nil {
+		return nil, errors.Wrap(err, "start magnet download")
+	}
+
+	metadataCtx, cancel := r.newMetadataContext(ctx)
 	defer cancel()
 
-	torrentObj, err := r.torrentSupplier.AddMagnetAndWait(metadataCtx, magnetLink)
+	torrentObj, err := r.torrentSupplier.AddTorrentAndWait(metadataCtx, spec)
 	if err != nil {
 		return nil, errors.Wrap(err, "resolve magnet")
 	}
 
-	entity, ok := r.GetTorrentByInfoHash(torrentObj.InfoHash())
-	if ok {
-		if entity.Obj != torrentObj {
-			torrentObj.Drop()
+	entity, err := r.registerResolvedTorrent(ctx, infoHash, torrentObj)
+	if err != nil {
+		return nil, errors.Wrap(err, "register magnet download")
+	}
 
-			return nil, errors.New("torrent deletion is incomplete")
+	zerolog.Ctx(ctx).Info().Object("torrent", entity).Msg("torrent.saved")
+
+	return entity, nil
+}
+
+func (r *Service) registerResolvedTorrent(
+	ctx context.Context,
+	originalHash metainfo.Hash,
+	torrentObj *torrent.Torrent,
+) (*dto.TorrentEntity, error) {
+	infoHash := torrentObj.InfoHash()
+	if infoHash != originalHash {
+		release, err := r.beginTorrentOperation(ctx, infoHash)
+		if err != nil {
+			return nil, errors.Wrap(err, "lock resolved torrent")
 		}
 
+		defer release()
+	}
+
+	err := r.checkNotDeleting(infoHash)
+	if err != nil {
+		torrentObj.Drop()
+
+		return nil, errors.Wrap(err, "register torrent")
+	}
+
+	entity, ok := r.GetTorrentByInfoHash(infoHash)
+	if ok {
 		return entity, nil
 	}
 
 	metadata := torrentObj.Metainfo()
 
-	err = r.storeMetadata(ctx, torrentObj.InfoHash(), metadata)
+	err = r.storeMetadata(ctx, infoHash, metadata)
 	if err != nil {
 		torrentObj.Drop()
 
@@ -57,8 +96,6 @@ func (r *Service) DownloadAndSaveFromMagnet(ctx context.Context, magnetLink stri
 
 		return nil, errors.Wrap(err, "start torrent")
 	}
-
-	zerolog.Ctx(ctx).Info().Object("torrent", entity).Msg("torrent.saved")
 
 	return entity, nil
 }

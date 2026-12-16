@@ -55,12 +55,7 @@ func waitForInfo(ctx context.Context, torrentObj *torrent.Torrent) error {
 	}
 }
 
-func (r *Supplier) AddMagnetAndWait(ctx context.Context, magnetLink string) (*torrent.Torrent, error) {
-	spec, err := torrent.TorrentSpecFromMagnetUri(magnetLink)
-	if err != nil {
-		return nil, errors.Wrap(err, "parse magnet")
-	}
-
+func (r *Supplier) AddTorrentAndWait(ctx context.Context, spec *torrent.TorrentSpec) (*torrent.Torrent, error) {
 	torrentObj, added, err := r.client.AddTorrentSpec(spec)
 	if err != nil {
 		return nil, errors.Wrap(err, "add magnet")
@@ -94,12 +89,7 @@ func (r *Supplier) AddSavedTorrent(infoHash metainfo.Hash, metadata *metainfo.Me
 		return nil, errors.Wrap(err, "read torrent metadata")
 	}
 
-	expected := spec.InfoHash
-	if expected.IsZero() && spec.InfoHashV2.Ok {
-		expected = *spec.InfoHashV2.Value.ToShort()
-	}
-
-	if infoHash != expected {
+	if infoHash != SpecInfoHash(spec) {
 		return nil, errors.New("metadata does not match torrent hash")
 	}
 
@@ -109,4 +99,12 @@ func (r *Supplier) AddSavedTorrent(infoHash metainfo.Hash, metadata *metainfo.Me
 	}
 
 	return torrentObj, nil
+}
+
+func SpecInfoHash(spec *torrent.TorrentSpec) metainfo.Hash {
+	if spec.InfoHash.IsZero() && spec.InfoHashV2.Ok {
+		return *spec.InfoHashV2.Value.ToShort()
+	}
+
+	return spec.InfoHash
 }

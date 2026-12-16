@@ -2,8 +2,12 @@ package torrentorservice
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,7 +60,7 @@ func TestSingleFileTorrentSurvivesRestart(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, snapshot.CreatedAt, persisted.CreatedAt)
 
-	deleted, err := restored.DeleteTorrentByInfoHash(infoHash)
+	deleted, err := restored.DeleteTorrentByInfoHash(t.Context(), infoHash)
 	require.NoError(t, err)
 	require.True(t, deleted)
 	require.NoDirExists(t, filepath.Join(dataDir, infoHash.String()))
@@ -66,14 +70,16 @@ func TestSingleFileTorrentSurvivesRestart(t *testing.T) {
 	require.Empty(t, restored.ListOpenTorrents())
 }
 
-func TestDeleteCanRetryAfterRemovingMetadataFails(t *testing.T) {
+func TestInterruptedDeletionFinishesOnRestart(t *testing.T) {
 	t.Parallel()
 
 	magnet, _ := makeLocalMagnet(t)
-	service, _ := newTestService(t, t.TempDir(), t.TempDir())
+	dataDir, unpackDir := t.TempDir(), t.TempDir()
+	service, stop := newTestService(t, dataDir, unpackDir)
 
 	torrent, err := service.DownloadAndSaveFromMagnet(t.Context(), magnet)
 	require.NoError(t, err)
+	requireTorrentCompleted(t, service, torrent.InfoHash)
 
 	metadataPath := service.metadataPath(torrent.InfoHash)
 	require.NoError(t, os.Rename(metadataPath, metadataPath+".bak"))
@@ -82,18 +88,90 @@ func TestDeleteCanRetryAfterRemovingMetadataFails(t *testing.T) {
 	blocker := filepath.Join(metadataPath, "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("block"), 0o600))
 
-	deleted, err := service.DeleteTorrentByInfoHash(torrent.InfoHash)
+	deleted, err := service.DeleteTorrentByInfoHash(t.Context(), torrent.InfoHash)
 	require.Error(t, err)
 	require.False(t, deleted)
+	require.NoDirExists(t, torrent.RootLocation())
+	require.DirExists(t, service.deletionPath(torrent.InfoHash))
+
+	stop()
 
 	require.NoError(t, os.Remove(blocker))
 	require.NoError(t, os.Remove(metadataPath))
 	require.NoError(t, os.Rename(metadataPath+".bak", metadataPath))
 
-	deleted, err = service.DeleteTorrentByInfoHash(torrent.InfoHash)
+	restored, _ := newTestService(t, dataDir, unpackDir)
+
+	require.NoError(t, restored.restartDownloadForAllTorrents(t.Context()))
+	require.Empty(t, restored.ListOpenTorrents())
+	require.NoFileExists(t, metadataPath)
+	require.NoDirExists(t, restored.deletionPath(torrent.InfoHash))
+}
+
+func TestUnresolvedMagnetDoesNotBlockOtherTorrents(t *testing.T) {
+	t.Parallel()
+
+	localMagnet, _ := makeLocalMagnet(t)
+	service, _ := newTestService(t, t.TempDir(), t.TempDir())
+	sourceStarted := make(chan struct{})
+
+	sourceRelease := make(chan struct{})
+	defer close(sourceRelease)
+
+	notifySourceStarted := sync.OnceFunc(func() { close(sourceStarted) })
+	source := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		notifySourceStarted()
+		<-sourceRelease
+	}))
+	t.Cleanup(source.Close)
+
+	unresolvedMagnet := (&metainfo.Magnet{
+		InfoHash: metainfo.HashBytes([]byte("pending metadata fixture")),
+		Params:   url.Values{"xs": {source.URL}},
+	}).String()
+
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
+
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := service.DownloadAndSaveFromMagnet(firstCtx, unresolvedMagnet)
+		firstResult <- err
+	}()
+
+	select {
+	case <-sourceStarted:
+	case err := <-firstResult:
+		require.NoError(t, err)
+		t.Fatal("metadata request completed before reaching its source")
+	case <-time.After(5 * time.Second):
+		t.Fatal("metadata request did not reach its source")
+	}
+
+	otherCtx, cancelOther := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancelOther()
+
+	torrent, err := service.DownloadAndSaveFromMagnet(otherCtx, localMagnet)
+	require.NoError(t, err)
+
+	deleted, err := service.DeleteTorrentByInfoHash(otherCtx, torrent.InfoHash)
 	require.NoError(t, err)
 	require.True(t, deleted)
-	require.Empty(t, service.ListOpenTorrents())
+
+	waiterCtx, cancelWaiter := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancelWaiter()
+
+	_, err = service.DownloadAndSaveFromMagnet(waiterCtx, unresolvedMagnet)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	select {
+	case err = <-firstResult:
+		t.Fatalf("first request finished while its metadata source was blocked: %v", err)
+	default:
+	}
+
+	cancelFirst()
+	require.ErrorIs(t, <-firstResult, context.Canceled)
 }
 
 func requireTorrentCompleted(t *testing.T, service *Service, infoHash metainfo.Hash) {

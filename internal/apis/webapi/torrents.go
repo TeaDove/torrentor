@@ -78,7 +78,7 @@ func (r *Presentation) deleteTorrent(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	ok, err := r.torrentorService.DeleteTorrentByInfoHash(infoHash)
+	ok, err := r.torrentorService.DeleteTorrentByInfoHash(c.Context(), infoHash)
 	if err != nil {
 		return errors.Wrap(err, "delete torrent")
 	}

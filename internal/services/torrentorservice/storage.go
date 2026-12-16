@@ -2,7 +2,9 @@ package torrentorservice
 
 import (
 	"bytes"
+	"context"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -61,47 +63,81 @@ func snapshotTorrent(entity *dto.TorrentEntity) *dto.TorrentEntity {
 	return &snapshot
 }
 
-func (r *Service) DeleteTorrentByInfoHash(infoHash metainfo.Hash) (bool, error) {
-	r.lifecycleMu.Lock()
-	defer r.lifecycleMu.Unlock()
+func (r *Service) DeleteTorrentByInfoHash(ctx context.Context, infoHash metainfo.Hash) (bool, error) {
+	release, err := r.beginTorrentOperation(ctx, infoHash)
+	if err != nil {
+		return false, errors.Wrap(err, "start torrent deletion")
+	}
 
-	r.hashToTorrentMu.RLock()
-	download, ok := r.hashToTorrent[infoHash]
-	r.hashToTorrentMu.RUnlock()
+	defer release()
 
-	if !ok {
+	pending, err := r.deletionPending(infoHash)
+	if err != nil {
+		return false, errors.Wrap(err, "check torrent deletion")
+	}
+
+	if !pending && r.activeTorrent(infoHash) == nil {
 		return false, nil
 	}
 
-	download.stop()
-	<-download.done
+	err = os.Mkdir(r.deletionPath(infoHash), 0o700)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return false, errors.Wrap(err, "record torrent deletion")
+	}
 
-	download.entity.Obj.Drop()
-
-	err := r.removeTorrentData(download.entity)
+	err = r.finishDeletion(infoHash)
 	if err != nil {
-		return false, errors.Wrap(err, "remove torrent data")
+		return false, errors.Wrap(err, "finish torrent deletion")
+	}
+
+	return true, nil
+}
+
+func (r *Service) activeTorrent(infoHash metainfo.Hash) *activeDownload {
+	r.hashToTorrentMu.RLock()
+	defer r.hashToTorrentMu.RUnlock()
+
+	return r.hashToTorrent[infoHash]
+}
+
+func (r *Service) finishDeletion(infoHash metainfo.Hash) error {
+	download := r.activeTorrent(infoHash)
+	if download != nil {
+		download.stop()
+		<-download.done
+
+		download.entity.Obj.Drop()
+	}
+
+	err := r.removeTorrentData(infoHash)
+	if err != nil {
+		return errors.Wrap(err, "remove torrent data")
+	}
+
+	err = os.Remove(r.deletionPath(infoHash))
+	if err != nil {
+		return errors.Wrap(err, "clear torrent deletion record")
 	}
 
 	r.hashToTorrentMu.Lock()
 	delete(r.hashToTorrent, infoHash)
 	r.hashToTorrentMu.Unlock()
 
-	return true, nil
+	return nil
 }
 
-func (r *Service) removeTorrentData(entity *dto.TorrentEntity) error {
-	err := os.RemoveAll(entity.RootLocation())
+func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
+	err := os.RemoveAll(filepath.Join(r.torrentDataDir, infoHash.String()))
 	if err != nil {
 		return errors.Wrap(err, "remove torrent payload")
 	}
 
-	err = os.RemoveAll(entity.UnpackLocation())
+	err = os.RemoveAll(filepath.Join(r.unpackDataDir, infoHash.String()))
 	if err != nil {
 		return errors.Wrap(err, "remove unpacked files")
 	}
 
-	err = os.Remove(r.metadataPath(entity.InfoHash))
+	err = os.Remove(r.metadataPath(infoHash))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Wrap(err, "remove torrent metadata")
 	}
