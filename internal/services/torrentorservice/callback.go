@@ -2,6 +2,7 @@ package torrentorservice
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -11,93 +12,109 @@ import (
 	"github.com/teadove/torrentor/internal/dto"
 )
 
-func (r *Service) onTorrentComplete(ctx context.Context, torrentEnt *dto.TorrentEntity) {
-	<-torrentEnt.Obj.Complete().On()
+const completionCheckPeriod = 2 * time.Second
 
-	torrentEnt.Completed = true
-
-	zerolog.Ctx(ctx).
-		Info().
-		Object("torrent", torrentEnt).
-		Msg("torrent.download.completed")
-}
-
-func (r *Service) onFileCompleteCallback(
-	ctx context.Context,
-	fileEnt *dto.FileEntity,
-	unpack bool,
-) error {
-	if unpack {
-		err := r.UnpackIfNeeded(ctx, fileEnt)
-		if err != nil {
-			return errors.Wrap(err, "failed to unpack")
-		}
+func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity) {
+	pending := entity.FlatFiles()
+	if len(pending) == 0 {
+		return
 	}
 
-	fileEnt.Completed = true
+	firstFile := pending[0]
 
-	zerolog.Ctx(ctx).
-		Debug().
-		Object("file", fileEnt).
-		Msg("file.ready")
-
-	return nil
-}
-
-func (r *Service) onFileComplete(
-	ctx context.Context,
-	torrentEnt *dto.TorrentEntity,
-	completedCheckPeriod time.Duration,
-) error {
-	allFiles := torrentEnt.FlatFiles()
-	if len(allFiles) == 0 {
-		panic("torrent has no files")
-	}
-
-	firstFilePath := allFiles[0].Obj.Path()
-
-	incompleteFiles := map[string]*torrent.File{}
-	for _, file := range torrentEnt.Obj.Files() {
-		incompleteFiles[file.Path()] = file
-	}
-
-	completedFilePaths := make([]string, 0, len(incompleteFiles))
+	ticker := time.NewTicker(completionCheckPeriod)
+	defer ticker.Stop()
 
 	for {
-		for _, file := range incompleteFiles {
-			if file.Length() == file.BytesCompleted() {
-				completedFilePaths = append(completedFilePaths, file.Path())
-			}
-		}
-
-		for _, filePath := range completedFilePaths {
-			unpack := false
-			if filePath == firstFilePath {
-				unpack = true
-			}
-
-			err := r.onFileCompleteCallback(
-				ctx,
-				torrentEnt.FilePathMap[dto.TrimFirstDir(filePath)],
-				unpack,
-			)
-			if err != nil {
-				return errors.Wrap(err, "failed to unpack matroska")
-			}
-
-			delete(incompleteFiles, filePath)
-		}
-
-		completedFilePaths = make([]string, 0, len(incompleteFiles))
-
-		if len(incompleteFiles) == 0 {
+		pending = r.markReadyFiles(ctx, pending, firstFile)
+		if len(pending) == 0 {
 			break
 		}
 
-		time.Sleep(completedCheckPeriod)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 
-	r.onTorrentComplete(ctx, torrentEnt)
+	select {
+	case <-ctx.Done():
+	case <-entity.Obj.Complete().On():
+		r.hashToTorrentMu.Lock()
+		entity.Completed = true
+		r.hashToTorrentMu.Unlock()
+
+		zerolog.Ctx(ctx).Info().Object("torrent", entity).Msg("torrent.download.completed")
+	}
+}
+
+func (r *Service) markReadyFiles(
+	ctx context.Context,
+	pending []*dto.FileEntity,
+	firstFile *dto.FileEntity,
+) []*dto.FileEntity {
+	notReady := pending[:0]
+
+	for _, file := range pending {
+		if ctx.Err() != nil {
+			return pending
+		}
+
+		if !fileVerified(file.Obj) {
+			notReady = append(notReady, file)
+
+			continue
+		}
+
+		err := r.markFileReady(ctx, file, file == firstFile)
+		if err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Object("file", file).Msg("torrent.file.processing.failed")
+
+			notReady = append(notReady, file)
+		}
+	}
+
+	return notReady
+}
+
+func fileVerified(file *torrent.File) bool {
+	if file.BytesCompleted() != file.Length() {
+		return false
+	}
+
+	for _, state := range file.State() {
+		if !state.Ok || !state.Complete {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity, firstFile bool) error {
+	if firstFile && file.Mimetype == dto.MatroskaMimeType {
+		err := r.unpackMatroska(ctx, file)
+		if err != nil {
+			return errors.Wrap(err, "unpack matroska")
+		}
+	}
+
+	var metadata dto.Metadata
+
+	if file.IsVideo() || strings.HasPrefix(file.Mimetype, "audio/") {
+		mediaMetadata, err := r.ffmpegService.ExportMetadata(ctx, file.Location())
+		if err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Object("file", file).Msg("torrent.file.metadata.failed")
+		} else {
+			metadata = mediaMetadata
+		}
+	}
+
+	r.hashToTorrentMu.Lock()
+	file.Meta = metadata
+	file.Completed = true
+	r.hashToTorrentMu.Unlock()
 
 	return nil
 }

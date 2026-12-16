@@ -8,10 +8,7 @@ import (
 const torrentNotFoundMessage = "torrent not found"
 
 func (r *Presentation) statsTorrents(c fiber.Ctx) error {
-	serviceStats, _, err := r.torrentorService.Stats(c.Context())
-	if err != nil {
-		return errors.Wrap(err, "failed to get stats")
-	}
+	serviceStats, _ := r.torrentorService.Stats()
 
 	return c.JSON(fiber.Map{"serviceStats": serviceStats})
 }
@@ -35,10 +32,7 @@ func (r *Presentation) download(c fiber.Ctx) error {
 }
 
 func (r *Presentation) listTorrents(c fiber.Ctx) error {
-	torrents, err := r.torrentorService.ListOpenTorrents(c.Context())
-	if err != nil {
-		return errors.Wrap(err, "failed to get torrents")
-	}
+	torrents := r.torrentorService.ListOpenTorrents()
 
 	return c.JSON(torrents)
 }
@@ -84,7 +78,11 @@ func (r *Presentation) deleteTorrent(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	ok := r.torrentorService.DeleteTorrentByInfoHash(infoHash)
+	ok, err := r.torrentorService.DeleteTorrentByInfoHash(infoHash)
+	if err != nil {
+		return errors.Wrap(err, "delete torrent")
+	}
+
 	if !ok {
 		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}

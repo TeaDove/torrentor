@@ -3,6 +3,7 @@ package torrentorservice
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"github.com/rs/zerolog"
 
-	"github.com/teadove/torrentor/internal/dto"
 	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 	"github.com/teadove/torrentor/internal/suppliers/torrentsupplier"
 )
@@ -22,8 +22,14 @@ type Service struct {
 	torrentSupplier *torrentsupplier.Supplier
 	ffmpegService   *ffmpegservice.Service
 
-	hashToTorrent   map[metainfo.Hash]*dto.TorrentEntity
+	hashToTorrent   map[metainfo.Hash]*activeDownload
 	hashToTorrentMu sync.RWMutex
+	lifecycleMu     sync.Mutex
+	monitors        sync.WaitGroup
+
+	monitorContext context.Context
+	stopMonitors   context.CancelFunc
+	metadataDir    string
 
 	startedAt time.Time
 
@@ -46,7 +52,8 @@ func NewService(
 		torrentDataDir:  torrentDataDir,
 		unpackDataDir:   unpackDataDir,
 		startedAt:       startedAt,
-		hashToTorrent:   make(map[metainfo.Hash]*dto.TorrentEntity, 10),
+		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
+		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 
 	err := os.MkdirAll(r.unpackDataDir, os.ModePerm)
@@ -54,10 +61,14 @@ func NewService(
 		return nil, errors.Wrap(err, "failed to create unpack data directory")
 	}
 
-	_, err = os.ReadDir(r.torrentDataDir)
+	err = os.MkdirAll(r.metadataDir, 0o700)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to read torrent data dir")
+		return nil, errors.Wrap(err, "create torrent metadata directory")
 	}
+
+	monitorContext, stopMonitors := context.WithCancel(ctx)
+	r.monitorContext = monitorContext
+	r.stopMonitors = stopMonitors
 
 	_, err = scheduler.NewJob(
 		gocron.DurationJob(restartInterval),
@@ -69,10 +80,21 @@ func NewService(
 		}),
 		gocron.WithContext(ctx),
 		gocron.WithStartAt(gocron.WithStartImmediately()),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 	)
 	if err != nil {
+		stopMonitors()
+
 		return nil, errors.Wrap(err, "failed to schedule job")
 	}
 
 	return r, nil
+}
+
+func (r *Service) Close() {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+
+	r.stopMonitors()
+	r.monitors.Wait()
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/anacrolix/torrent"
-	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 	"github.com/teadove/teasutils/utils/convutils"
 	"github.com/teadove/teasutils/utils/redactutils"
@@ -32,15 +31,6 @@ type FileEntity struct {
 
 func (r *FileEntity) MarshalZerologObject(e *zerolog.Event) {
 	e.Str("hash", redactutils.Trim(r.PathHash)).Str("name", r.Name).Str("size", r.Size.String())
-}
-
-func TrimFirstDir(path string) string {
-	fields := strings.Split(path, "/")
-	if len(fields) < 2 {
-		panic(errors.Errorf("invalid path: %s", path))
-	}
-
-	return filepath.Join(fields[1:]...)
 }
 
 func (r *FileEntity) BaseName() string {
@@ -72,12 +62,8 @@ type FileWithContent struct {
 	OSFile *os.File `json:"-"`
 }
 
-func fileCompare(a *FileEntity, b *FileEntity) int {
-	if a.Path > b.Path {
-		return 1
-	}
-
-	return -1
+func fileCompare(first, second *FileEntity) int {
+	return strings.Compare(first.Path, second.Path)
 }
 
 func (r *TorrentEntity) FlatFiles() []*FileEntity {

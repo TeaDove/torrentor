@@ -3,6 +3,7 @@ package ffmpegservice
 import (
 	"bytes"
 	"context"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 type Service struct{}
 
 func NewService(_ context.Context) (*Service, error) {
-	ffmpeg.LogCompiledCommand = false //nolint: reassign // no other way (
 	return &Service{}, nil
 }
 
@@ -22,14 +22,16 @@ func runWithErr(ctx context.Context, stream *ffmpeg.Stream) error {
 	var ffmpegErrBuf bytes.Buffer
 
 	t0 := time.Now()
-	compiledCommand := strings.Join(stream.Compile().Args, " ")
+	args := stream.OverWriteOutput().GetArgs()
+	command := exec.CommandContext(ctx, "ffmpeg", args...)
+	command.Stderr = &ffmpegErrBuf
 
-	err := stream.WithErrorOutput(&ffmpegErrBuf).OverWriteOutput().Run()
+	err := command.Run()
 
 	zerolog.Ctx(ctx).
 		Debug().
 		Str("elapsed", time.Since(t0).String()).
-		Str("command", compiledCommand).
+		Str("command", strings.Join(args, " ")).
 		Bool("ok", err == nil).
 		Msg("ffmpeg.called")
 

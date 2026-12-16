@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/cockroachdb/errors"
+	"github.com/gofiber/fiber/v3"
 	"github.com/teadove/teasutils/serviceutils/loggerutils"
 
 	"github.com/teadove/torrentor/internal/di"
@@ -11,22 +15,31 @@ import (
 )
 
 func main() {
-	config, err := settings.Load()
+	err := run()
 	if err != nil {
 		panic(err)
 	}
+}
 
-	ctx := loggerutils.AddLoggerToCtx(context.Background())
+func run() error {
+	config, err := settings.Load()
+	if err != nil {
+		return errors.Wrap(err, "load settings")
+	}
+
+	ctx, stop := signal.NotifyContext(loggerutils.AddLoggerToCtx(context.Background()), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	container, err := di.Build(ctx, config)
 	if err != nil {
-		panic(errors.Wrap(err, "failed to build app container"))
+		return errors.Wrap(err, "build app container")
 	}
 
 	app := container.WebPresentation.BuildApp(ctx)
 
-	err = app.Listen(config.URL)
-	if err != nil {
-		panic(errors.Wrap(err, "failed to run app container"))
-	}
+	err = app.Listen(config.URL, fiber.ListenConfig{GracefulContext: ctx})
+
+	stop()
+
+	return errors.Wrap(errors.Join(err, container.Close()), "run torrentor")
 }
