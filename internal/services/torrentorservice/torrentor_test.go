@@ -174,6 +174,27 @@ func TestUnresolvedMagnetDoesNotBlockOtherTorrents(t *testing.T) {
 	require.ErrorIs(t, <-firstResult, context.Canceled)
 }
 
+func TestClosedResolvedTorrentCannotReturnAfterDeletion(t *testing.T) {
+	t.Parallel()
+
+	magnet, _ := makeLocalMagnet(t)
+	service, _ := newTestService(t, t.TempDir(), t.TempDir())
+
+	torrent, err := service.DownloadAndSaveFromMagnet(t.Context(), magnet)
+	require.NoError(t, err)
+
+	deleted, err := service.DeleteTorrentByInfoHash(t.Context(), torrent.InfoHash)
+	require.NoError(t, err)
+	require.True(t, deleted)
+
+	alternateHash := metainfo.HashBytes([]byte("alternate identity fixture"))
+	resolved, err := service.registerResolvedTorrent(t.Context(), alternateHash, torrent.Obj)
+	require.ErrorContains(t, err, "resolved torrent is closed")
+	require.Nil(t, resolved)
+	require.Empty(t, service.ListOpenTorrents())
+	require.NoFileExists(t, service.metadataPath(torrent.InfoHash))
+}
+
 func requireTorrentCompleted(t *testing.T, service *Service, infoHash metainfo.Hash) {
 	t.Helper()
 

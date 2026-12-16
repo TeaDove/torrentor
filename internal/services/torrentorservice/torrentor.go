@@ -69,6 +69,12 @@ func (r *Service) registerResolvedTorrent(
 		defer release()
 	}
 
+	select {
+	case <-torrentObj.Closed():
+		return nil, errors.New("resolved torrent is closed")
+	default:
+	}
+
 	err := r.checkNotDeleting(infoHash)
 	if err != nil {
 		torrentObj.Drop()
