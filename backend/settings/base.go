@@ -15,8 +15,6 @@ type baseSettings struct {
 	URL string `env:"URL" envDefault:"0.0.0.0:8080"`
 }
 
-// Settings
-//
 //nolint:gochecknoglobals // need it
 var Settings = settingsutils.MustGetSetting[baseSettings]("TORRENTOR_")
 
