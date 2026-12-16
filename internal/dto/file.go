@@ -1,0 +1,85 @@
+package dto
+
+import (
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/anacrolix/torrent"
+	"github.com/cockroachdb/errors"
+	"github.com/rs/zerolog"
+	"github.com/teadove/teasutils/utils/convutils"
+	"github.com/teadove/teasutils/utils/redactutils"
+)
+
+type FileEntity struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	PathHash string `json:"pathHash"`
+
+	Mimetype string         `json:"mimetype,omitempty"`
+	Size     convutils.Byte `json:"size"`
+
+	Completed bool `json:"completed"`
+
+	Meta    Metadata       `json:"meta,omitempty"`
+	Obj     *torrent.File  `json:"-"`
+	Torrent *TorrentEntity `json:"-"`
+}
+
+func (r *FileEntity) MarshalZerologObject(e *zerolog.Event) {
+	e.Str("hash", redactutils.Trim(r.PathHash)).Str("name", r.Name).Str("size", r.Size.String())
+}
+
+func TrimFirstDir(path string) string {
+	fields := strings.Split(path, "/")
+	if len(fields) < 2 {
+		panic(errors.Errorf("invalid path: %s", path))
+	}
+
+	return filepath.Join(fields[1:]...)
+}
+
+func (r *FileEntity) BaseName() string {
+	return filepath.Base(r.Name)
+}
+
+func (r *FileEntity) NameWithoutExt() string {
+	return strings.TrimSuffix(r.BaseName(), filepath.Ext(r.Name))
+}
+
+func (r *FileEntity) IsVideo() bool {
+	return strings.Split(r.Mimetype, "/")[0] == "video"
+}
+
+func (r *FileEntity) Location() string {
+	return path.Join(r.Torrent.RawLocation(), r.Path)
+}
+
+func (r *FileEntity) LocationInUnpack() string {
+	return path.Join(r.Torrent.UnpackLocation(), r.PathHash)
+}
+
+func (r *FileEntity) LocationInUnpackAsStream(stream *Stream, suffix string) string {
+	return path.Join(r.Torrent.UnpackLocation(), r.PathHash, stream.StreamFile(suffix))
+}
+
+type FileWithContent struct {
+	*FileEntity
+	OSFile *os.File `json:"-"`
+}
+
+func fileCompare(a *FileEntity, b *FileEntity) int {
+	if a.Path > b.Path {
+		return 1
+	}
+
+	return -1
+}
+
+func (r *TorrentEntity) FlatFiles() []*FileEntity {
+	return slices.SortedFunc(maps.Values(r.FilePathMap), fileCompare)
+}

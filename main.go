@@ -2,25 +2,30 @@ package main
 
 import (
 	"context"
-	"torrentor/backend/containers/app_container"
-	"torrentor/backend/settings"
 
-	"github.com/pkg/errors"
-
+	"github.com/cockroachdb/errors"
 	"github.com/teadove/teasutils/serviceutils/loggerutils"
+
+	"github.com/teadove/torrentor/internal/di"
+	"github.com/teadove/torrentor/internal/settings"
 )
 
 func main() {
+	config, err := settings.Load()
+	if err != nil {
+		panic(err)
+	}
+
 	ctx := loggerutils.AddLoggerToCtx(context.Background())
 
-	container, err := app_container.Build(ctx)
+	container, err := di.Build(ctx, config)
 	if err != nil {
 		panic(errors.Wrap(err, "failed to build app container"))
 	}
 
 	app := container.WebPresentation.BuildApp(ctx)
 
-	err = app.Listen(settings.Settings.URL)
+	err = app.Listen(config.URL)
 	if err != nil {
 		panic(errors.Wrap(err, "failed to run app container"))
 	}
