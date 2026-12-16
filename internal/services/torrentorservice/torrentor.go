@@ -1,0 +1,101 @@
+package torrentorservice
+
+import (
+	"context"
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/cockroachdb/errors"
+	"github.com/rs/zerolog"
+	"github.com/teadove/teasutils/utils/convutils"
+
+	"github.com/teadove/torrentor/internal/dto"
+)
+
+func (r *Service) restartDownloadFromMagnet(
+	ctx context.Context,
+	magnetLink string,
+) (*dto.TorrentEntity, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second*10)
+	defer cancel()
+
+	torrentObj, err := r.torrentSupplier.AddMagnetAndGetInfoAndStartDownload(ctx, magnetLink)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to download magnetLink")
+	}
+
+	torrentEnt, err := r.GetOrCreateTorrentByInfoHash(ctx, torrentObj.InfoHash())
+	if err != nil {
+		return nil, errors.Wrap(err, "error making torrent object")
+	}
+
+	go func() {
+		callbackErr := r.onFileComplete(ctx, torrentEnt, 10*time.Second)
+		if callbackErr != nil {
+			zerolog.Ctx(ctx).Error().Stack().Err(callbackErr).Msg("failed to run on torrent complete")
+		}
+	}()
+
+	return torrentEnt, nil
+}
+
+func (r *Service) DownloadAndSaveFromMagnet(ctx context.Context, magnetLink string) (*dto.TorrentEntity, error) {
+	torrentEnt, err := r.restartDownloadFromMagnet(ctx, magnetLink)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to download magnetLink")
+	}
+
+	zerolog.Ctx(ctx).
+		Info().
+		Object("torrent", torrentEnt).
+		Msg("torrent.saved")
+
+	return torrentEnt, nil
+}
+
+type ServiceStats struct {
+	StartedAt     time.Time `json:"startedAt"`
+	TorrentsCount int       `json:"torrentsCount"`
+	FilesCount    int       `json:"filesCount"`
+	TotalSize     string    `json:"totalSize"`
+}
+
+func (r *Service) makeTorrentStats(ctx context.Context) (ServiceStats, error) {
+	torrents, err := r.ListOpenTorrents(ctx)
+	if err != nil {
+		return ServiceStats{}, errors.Wrap(err, "failed to get torrents")
+	}
+
+	stats := ServiceStats{
+		StartedAt:     r.startedAt,
+		TorrentsCount: len(torrents),
+	}
+
+	var size convutils.Byte
+	for _, torrentMeta := range torrents {
+		size += torrentMeta.Size
+		stats.FilesCount += len(torrentMeta.FilePathMap)
+	}
+
+	stats.TotalSize = size.String()
+
+	return stats, nil
+}
+
+func (r *Service) StatsChan(ctx context.Context) (ServiceStats, <-chan torrent.ClientStats, error) {
+	stats, err := r.makeTorrentStats(ctx)
+	if err != nil {
+		return ServiceStats{}, nil, errors.Wrap(err, "failed to make torrent stats")
+	}
+
+	return stats, r.torrentSupplier.StatsChan(ctx, time.Minute), nil
+}
+
+func (r *Service) Stats(ctx context.Context) (ServiceStats, torrent.ClientStats, error) {
+	stats, err := r.makeTorrentStats(ctx)
+	if err != nil {
+		return ServiceStats{}, torrent.ClientStats{}, errors.Wrap(err, "failed to make torrent stats")
+	}
+
+	return stats, r.torrentSupplier.Stats(), nil
+}
