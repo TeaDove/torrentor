@@ -5,11 +5,11 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
-	"github.com/teadove/teasutils/utils/conv_utils"
+	"github.com/teadove/teasutils/utils/convutils"
 
 	"github.com/anacrolix/torrent"
 	"github.com/rs/zerolog"
-	"github.com/teadove/teasutils/utils/redact_utils"
+	"github.com/teadove/teasutils/utils/redactutils"
 )
 
 type TorrentEntity struct {
@@ -19,7 +19,7 @@ type TorrentEntity struct {
 	FilePathMap map[string]*FileEntity `json:"filePathMap,omitempty"`
 	FileHashMap map[string]*FileEntity `json:"-"`
 
-	Size conv_utils.Byte `json:"size"`
+	Size convutils.Byte `json:"size"`
 
 	InfoHash  metainfo.Hash `json:"infoHash"`
 	Completed bool          `json:"completed"`
@@ -58,7 +58,7 @@ func (r *TorrentEntity) UnpackLocation() string {
 
 func (r *TorrentEntity) MarshalZerologObject(e *zerolog.Event) {
 	e.
-		Str("infohash", redact_utils.Trim(r.InfoHash.String())).
+		Str("infohash", redactutils.Trim(r.InfoHash.String())).
 		Str("name", r.Name).
 		Str("size", r.Size.String())
 }

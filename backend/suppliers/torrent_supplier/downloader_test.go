@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/teadove/teasutils/utils/logger_utils"
+	"github.com/teadove/teasutils/serviceutils/loggerutils"
 )
 
 func TestIntegration_TorrentSupplier_DownloadMagnetTo_Ok(t *testing.T) {
 	t.Parallel()
 
-	ctx := logger_utils.NewLoggedCtx()
+	ctx := loggerutils.AddLoggerToCtx(t.Context())
 	expectedName := "Ремарк-Собрание в 16 томах-2011-EPUB"
 	dataDir := "./.test/torrent_supplier"
 	os.RemoveAll(path.Join(dataDir, expectedName))

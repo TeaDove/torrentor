@@ -12,8 +12,8 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
-	"github.com/teadove/teasutils/utils/conv_utils"
-	"github.com/teadove/teasutils/utils/redact_utils"
+	"github.com/teadove/teasutils/utils/convutils"
+	"github.com/teadove/teasutils/utils/redactutils"
 )
 
 type FileEntity struct {
@@ -21,8 +21,8 @@ type FileEntity struct {
 	Path     string `json:"path"`
 	PathHash string `json:"pathHash"`
 
-	Mimetype string          `json:"mimetype,omitempty"`
-	Size     conv_utils.Byte `json:"size"`
+	Mimetype string         `json:"mimetype,omitempty"`
+	Size     convutils.Byte `json:"size"`
 
 	Completed bool `json:"completed"`
 
@@ -32,7 +32,7 @@ type FileEntity struct {
 }
 
 func (r *FileEntity) MarshalZerologObject(e *zerolog.Event) {
-	e.Str("hash", redact_utils.Trim(r.PathHash)).Str("name", r.Name).Str("size", r.Size.String())
+	e.Str("hash", redactutils.Trim(r.PathHash)).Str("name", r.Name).Str("size", r.Size.String())
 }
 
 func TrimFirstDir(path string) string {

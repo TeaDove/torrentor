@@ -1,27 +1,29 @@
-# Start by building the application.
-FROM golang:1.25-bullseye AS build
+FROM golang:1.27.5-trixie AS build
 
 WORKDIR /src
-COPY go.mod go.sum main.go ./
-
 ENV CGO_ENABLED=0
-RUN go build -o stub && rm stub
-RUN go get ./...
+
+COPY go.mod go.sum ./
+RUN go mod download
 
 COPY . .
+RUN go build -trimpath -o /out/torrentor .
 
-ARG TARGET
-RUN TARGET=$TARGET make build
+FROM debian:trixie-slim
 
-## Now copy it into our base image.
-FROM debian:trixie
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system torrentor \
+    && useradd --system --gid torrentor torrentor \
+    && install -d -o torrentor -g torrentor /data/torrent /data/unpack \
+    && chown torrentor:torrentor /data
 
-RUN rm -rf /var/lib/apt/lists/* \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg
-RUN update-ca-certificates
-RUN rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/torrentor /usr/local/bin/torrentor
 
-COPY --from=build /src/bootstrap /
+ENV TORRENTOR_DATA_DIR=/data/torrent
+ENV TORRENTOR_UNPACK_DATA_DIR=/data/unpack
 
-CMD ["/bootstrap"]
+USER torrentor
+EXPOSE 8080
+CMD ["/usr/local/bin/torrentor"]

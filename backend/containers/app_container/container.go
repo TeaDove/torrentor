@@ -9,7 +9,7 @@ import (
 	"torrentor/backend/settings"
 	"torrentor/backend/suppliers/torrent_supplier"
 
-	"github.com/go-co-op/gocron"
+	"github.com/go-co-op/gocron/v2"
 	"github.com/pkg/errors"
 )
 
@@ -18,9 +18,6 @@ type Container struct {
 }
 
 func Build(ctx context.Context) (*Container, error) {
-	scheduler := gocron.NewScheduler(time.UTC)
-	scheduler.StartAsync()
-
 	torrentSupplier, err := torrent_supplier.NewSupplier(ctx, settings.Settings.DataDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create torrent supplier")
@@ -29,6 +26,11 @@ func Build(ctx context.Context) (*Container, error) {
 	ffmpegService, err := ffmpeg_service.NewService(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create ffmpeg service")
+	}
+
+	scheduler, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create scheduler")
 	}
 
 	torrentorService, err := torrentor_service.NewService(
@@ -42,6 +44,8 @@ func Build(ctx context.Context) (*Container, error) {
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create torrent service")
 	}
+
+	scheduler.Start()
 
 	webPresentation := api_presentation.NewPresentation(torrentorService)
 

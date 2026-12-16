@@ -6,9 +6,7 @@ import (
 	"torrentor/backend/schemas"
 	"torrentor/backend/settings"
 
-	"github.com/teadove/teasutils/utils/conv_utils"
-
-	"github.com/teadove/teasutils/utils/must_utils"
+	"github.com/teadove/teasutils/utils/convutils"
 
 	"github.com/anacrolix/torrent"
 	"github.com/pkg/errors"
@@ -33,10 +31,12 @@ func (r *Service) restartDownloadFromMagnet(
 		return nil, errors.Wrap(err, "error making torrent object")
 	}
 
-	go must_utils.DoOrLogWithStacktrace(
-		func(ctx context.Context) error { return r.onFileComplete(ctx, torrentEnt, time.Second*10) },
-		"failed to run on torrent complete",
-	)(ctx)
+	go func() {
+		callbackErr := r.onFileComplete(ctx, torrentEnt, 10*time.Second)
+		if callbackErr != nil {
+			zerolog.Ctx(ctx).Error().Stack().Err(callbackErr).Msg("failed to run on torrent complete")
+		}
+	}()
 
 	return torrentEnt, nil
 }
@@ -73,7 +73,7 @@ func (r *Service) makeTorrentStats(ctx context.Context) (ServiceStats, error) {
 		TorrentsCount: len(torrents),
 	}
 
-	var size conv_utils.Byte
+	var size convutils.Byte
 	for _, torrentMeta := range torrents {
 		size += torrentMeta.Size
 		stats.FilesCount += len(torrentMeta.FilePathMap)

@@ -1,45 +1,45 @@
 package ffmpeg_service
 
 import (
+	"os/exec"
+	"path/filepath"
 	"testing"
 
-	"github.com/teadove/teasutils/utils/test_utils"
-
 	"github.com/stretchr/testify/require"
-	"github.com/teadove/teasutils/utils/logger_utils"
 )
 
-func TestUnit_FfmpegService_MKVUnpack_Ok(t *testing.T) {
+func TestMKVExportMP4(t *testing.T) {
 	t.Parallel()
 
-	ctx := logger_utils.NewLoggedCtx()
-	r, err := NewService(ctx)
-	require.NoError(t, err)
+	ctx := t.Context()
+	directory := t.TempDir()
+	input := filepath.Join(directory, "input.mkv")
+	output := filepath.Join(directory, "output.mp4")
 
-	err = r.MKVExportMP4(
-		ctx,
-		"/Users/pibragimov/projects/torrentor/backend/data/"+
-			"torrent/0d7f1fe0531741902f8d6637ee787c99bff48791/"+
-			"Shameless.S03.720p.BDRip.x264.ac3.rus.eng/Shameless.S03.E01.BDRip.720p.mkv",
-		1,
-		".test/output.mp4",
+	command := exec.CommandContext(ctx, "ffmpeg",
+		"-v", "error",
+		"-f", "lavfi", "-i", "color=c=black:s=16x16:r=10",
+		"-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+		"-t", "0.3", "-c:v", "mpeg4", "-c:a", "aac", "-threads", "1",
+		input,
 	)
-	require.NoError(t, err)
-}
 
-func TestUnit_FfmpegService_Metadata_Ok(t *testing.T) {
-	t.Parallel()
-
-	ctx := logger_utils.NewLoggedCtx()
-	r, err := NewService(ctx)
+	err := command.Run()
 	require.NoError(t, err)
 
-	metadata, err := r.ExportMetadata(
-		ctx,
-		"/Users/pibragimov/projects/torrentor/backend/data/torrent/"+
-			"0d7f1fe0531741902f8d6637ee787c99bff48791/Shameless.S03.720p.BDRip.x264.ac3.rus.eng/"+
-			"Shameless.S03.E01.BDRip.720p.mkv",
-	)
+	service, err := NewService(ctx)
 	require.NoError(t, err)
-	test_utils.Pprint(metadata)
+
+	inputMetadata, err := service.ExportMetadata(ctx, input)
+	require.NoError(t, err)
+	require.Len(t, inputMetadata.Streams, 2)
+
+	err = service.MKVExportMP4(ctx, input, 0, output)
+	require.NoError(t, err)
+
+	outputMetadata, err := service.ExportMetadata(ctx, output)
+	require.NoError(t, err)
+	require.Len(t, outputMetadata.Streams, 2)
+	require.Equal(t, "mpeg4", outputMetadata.Streams[0].CodecName)
+	require.Equal(t, "aac", outputMetadata.Streams[1].CodecName)
 }
