@@ -48,7 +48,11 @@ func (r *TorrentEntity) RootLocation() string {
 }
 
 func (r *TorrentEntity) RawLocation() string {
-	return path.Join(r.TorrentDataDir, r.InfoHash.String(), r.Name)
+	if r.Obj != nil && (r.Name == metainfo.NoName || !r.Obj.Info().IsDir()) {
+		return r.RootLocation()
+	}
+
+	return path.Join(r.RootLocation(), r.Name)
 }
 
 func (r *TorrentEntity) UnpackLocation() string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/cockroachdb/errors"
 	"github.com/go-co-op/gocron/v2"
 
@@ -16,22 +17,26 @@ import (
 
 type Container struct {
 	WebPresentation *webapi.Presentation
+
+	scheduler       gocron.Scheduler
+	torrentSupplier *torrentsupplier.Supplier
+	torrentService  *torrentorservice.Service
 }
 
 func Build(ctx context.Context, config settings.Settings) (*Container, error) {
-	torrentSupplier, err := torrentsupplier.NewSupplier(ctx, config.DataDir)
+	torrentSupplier, err := torrentsupplier.NewSupplier(torrent.NewDefaultClientConfig(), config.DataDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create torrent supplier")
 	}
 
 	ffmpegService, err := ffmpegservice.NewService(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "could not create ffmpeg service")
+		return nil, errors.Wrap(errors.Join(err, torrentSupplier.Close()), "create ffmpeg service")
 	}
 
 	scheduler, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to create scheduler")
+		return nil, errors.Wrap(errors.Join(err, torrentSupplier.Close()), "create scheduler")
 	}
 
 	torrentorService, err := torrentorservice.NewService(
@@ -44,14 +49,27 @@ func Build(ctx context.Context, config settings.Settings) (*Container, error) {
 		config.StartedAt,
 	)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to create torrent service")
+		return nil, errors.Wrap(errors.Join(err, scheduler.Shutdown(), torrentSupplier.Close()), "create torrent service")
 	}
 
 	scheduler.Start()
 
 	webPresentation := webapi.NewPresentation(torrentorService)
 
-	container := &Container{WebPresentation: webPresentation}
+	container := &Container{
+		WebPresentation: webPresentation,
+		scheduler:       scheduler,
+		torrentSupplier: torrentSupplier,
+		torrentService:  torrentorService,
+	}
 
 	return container, nil
+}
+
+func (r *Container) Close() error {
+	schedulerErr := r.scheduler.Shutdown()
+
+	r.torrentService.Close()
+
+	return errors.Wrap(errors.Join(schedulerErr, r.torrentSupplier.Close()), "close torrentor")
 }

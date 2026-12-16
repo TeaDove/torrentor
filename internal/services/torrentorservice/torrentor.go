@@ -5,52 +5,134 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 	"github.com/teadove/teasutils/utils/convutils"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/suppliers/torrentsupplier"
 )
 
-func (r *Service) restartDownloadFromMagnet(
-	ctx context.Context,
-	magnetLink string,
-) (*dto.TorrentEntity, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Second*10)
-	defer cancel()
-
-	torrentObj, err := r.torrentSupplier.AddMagnetAndGetInfoAndStartDownload(ctx, magnetLink)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to download magnetLink")
-	}
-
-	torrentEnt, err := r.GetOrCreateTorrentByInfoHash(ctx, torrentObj.InfoHash())
-	if err != nil {
-		return nil, errors.Wrap(err, "error making torrent object")
-	}
-
-	go func() {
-		callbackErr := r.onFileComplete(ctx, torrentEnt, 10*time.Second)
-		if callbackErr != nil {
-			zerolog.Ctx(ctx).Error().Stack().Err(callbackErr).Msg("failed to run on torrent complete")
-		}
-	}()
-
-	return torrentEnt, nil
-}
+const metadataTimeout = 10 * time.Second
 
 func (r *Service) DownloadAndSaveFromMagnet(ctx context.Context, magnetLink string) (*dto.TorrentEntity, error) {
-	torrentEnt, err := r.restartDownloadFromMagnet(ctx, magnetLink)
+	spec, err := torrent.TorrentSpecFromMagnetUri(magnetLink)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to download magnetLink")
+		return nil, errors.Wrap(err, "parse magnet")
 	}
 
-	zerolog.Ctx(ctx).
-		Info().
-		Object("torrent", torrentEnt).
-		Msg("torrent.saved")
+	infoHash := torrentsupplier.SpecInfoHash(spec)
 
-	return torrentEnt, nil
+	release, err := r.beginTorrentOperation(ctx, infoHash)
+	if err != nil {
+		return nil, errors.Wrap(err, "start magnet download")
+	}
+
+	defer release()
+
+	err = r.checkNotDeleting(infoHash)
+	if err != nil {
+		return nil, errors.Wrap(err, "start magnet download")
+	}
+
+	metadataCtx, cancel := r.newMetadataContext(ctx)
+	defer cancel()
+
+	torrentObj, err := r.torrentSupplier.AddTorrentAndWait(metadataCtx, spec)
+	if err != nil {
+		return nil, errors.Wrap(err, "resolve magnet")
+	}
+
+	entity, err := r.registerResolvedTorrent(ctx, infoHash, torrentObj)
+	if err != nil {
+		return nil, errors.Wrap(err, "register magnet download")
+	}
+
+	zerolog.Ctx(ctx).Info().Object("torrent", entity).Msg("torrent.saved")
+
+	return entity, nil
+}
+
+func (r *Service) registerResolvedTorrent(
+	ctx context.Context,
+	originalHash metainfo.Hash,
+	torrentObj *torrent.Torrent,
+) (*dto.TorrentEntity, error) {
+	infoHash := torrentObj.InfoHash()
+	if infoHash != originalHash {
+		release, err := r.beginTorrentOperation(ctx, infoHash)
+		if err != nil {
+			return nil, errors.Wrap(err, "lock resolved torrent")
+		}
+
+		defer release()
+	}
+
+	select {
+	case <-torrentObj.Closed():
+		return nil, errors.New("resolved torrent is closed")
+	default:
+	}
+
+	err := r.checkNotDeleting(infoHash)
+	if err != nil {
+		torrentObj.Drop()
+
+		return nil, errors.Wrap(err, "register torrent")
+	}
+
+	entity, ok := r.GetTorrentByInfoHash(infoHash)
+	if ok {
+		return entity, nil
+	}
+
+	metadata := torrentObj.Metainfo()
+
+	err = r.storeMetadata(ctx, infoHash, metadata)
+	if err != nil {
+		torrentObj.Drop()
+
+		return nil, errors.Wrap(err, "save torrent metadata")
+	}
+
+	entity, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC())
+	if err != nil {
+		torrentObj.Drop()
+
+		return nil, errors.Wrap(err, "start torrent")
+	}
+
+	return entity, nil
+}
+
+func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time) (*dto.TorrentEntity, error) {
+	entity, err := r.makeTorrentMeta(torrentObj)
+	if err != nil {
+		return nil, errors.Wrap(err, "create torrent entity")
+	}
+
+	entity.CreatedAt = createdAt
+
+	torrentObj.DownloadAll()
+
+	monitorContext, stop := context.WithCancel(r.monitorContext)
+	done := make(chan struct{})
+
+	snapshot := snapshotTorrent(entity)
+
+	r.hashToTorrentMu.Lock()
+	r.hashToTorrent[entity.InfoHash] = &activeDownload{entity: entity, stop: stop, done: done}
+	r.hashToTorrentMu.Unlock()
+
+	r.monitors.Go(func() {
+		defer close(done)
+		defer stop()
+
+		r.monitorTorrent(monitorContext, entity)
+	})
+
+	return snapshot, nil
 }
 
 type ServiceStats struct {
@@ -60,42 +142,31 @@ type ServiceStats struct {
 	TotalSize     string    `json:"totalSize"`
 }
 
-func (r *Service) makeTorrentStats(ctx context.Context) (ServiceStats, error) {
-	torrents, err := r.ListOpenTorrents(ctx)
-	if err != nil {
-		return ServiceStats{}, errors.Wrap(err, "failed to get torrents")
-	}
+func (r *Service) makeTorrentStats() ServiceStats {
+	r.hashToTorrentMu.RLock()
+	defer r.hashToTorrentMu.RUnlock()
 
 	stats := ServiceStats{
 		StartedAt:     r.startedAt,
-		TorrentsCount: len(torrents),
+		TorrentsCount: len(r.hashToTorrent),
 	}
 
 	var size convutils.Byte
-	for _, torrentMeta := range torrents {
-		size += torrentMeta.Size
-		stats.FilesCount += len(torrentMeta.FilePathMap)
+
+	for _, download := range r.hashToTorrent {
+		size += download.entity.Size
+		stats.FilesCount += len(download.entity.FilePathMap)
 	}
 
 	stats.TotalSize = size.String()
 
-	return stats, nil
+	return stats
 }
 
-func (r *Service) StatsChan(ctx context.Context) (ServiceStats, <-chan torrent.ClientStats, error) {
-	stats, err := r.makeTorrentStats(ctx)
-	if err != nil {
-		return ServiceStats{}, nil, errors.Wrap(err, "failed to make torrent stats")
-	}
-
-	return stats, r.torrentSupplier.StatsChan(ctx, time.Minute), nil
+func (r *Service) StatsChan(ctx context.Context) (ServiceStats, <-chan torrent.ClientStats) {
+	return r.makeTorrentStats(), r.torrentSupplier.StatsChan(ctx, time.Minute)
 }
 
-func (r *Service) Stats(ctx context.Context) (ServiceStats, torrent.ClientStats, error) {
-	stats, err := r.makeTorrentStats(ctx)
-	if err != nil {
-		return ServiceStats{}, torrent.ClientStats{}, errors.Wrap(err, "failed to make torrent stats")
-	}
-
-	return stats, r.torrentSupplier.Stats(), nil
+func (r *Service) Stats() (ServiceStats, torrent.ClientStats) {
+	return r.makeTorrentStats(), r.torrentSupplier.Stats()
 }

@@ -1,10 +1,8 @@
 package torrentorservice
 
 import (
-	"context"
 	"mime"
 	"path/filepath"
-	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/cockroachdb/errors"
@@ -14,9 +12,7 @@ import (
 	"github.com/teadove/torrentor/internal/utils/hashutil"
 )
 
-func (r *Service) makeTorrentMeta(ctx context.Context, torrentObj *torrent.Torrent) (*dto.TorrentEntity, error) {
-	createdAt := time.Now().UTC()
-
+func (r *Service) makeTorrentMeta(torrentObj *torrent.Torrent) (*dto.TorrentEntity, error) {
 	metainfo := torrentObj.Metainfo()
 
 	magnet, err := metainfo.MagnetV2()
@@ -25,8 +21,7 @@ func (r *Service) makeTorrentMeta(ctx context.Context, torrentObj *torrent.Torre
 	}
 
 	torrentMeta := dto.TorrentEntity{
-		CreatedAt: createdAt,
-		Name:      torrentObj.Name(),
+		Name: torrentObj.Name(),
 		Meta: dto.Meta{
 			Pieces:      uint64(torrentObj.NumPieces()),
 			PieceLength: uint64(torrentObj.Info().PieceLength),
@@ -46,19 +41,18 @@ func (r *Service) makeTorrentMeta(ctx context.Context, torrentObj *torrent.Torre
 			continue
 		}
 
-		path := dto.TrimFirstDir(torrentFile.Path())
+		path := torrentFile.DisplayPath()
 		file := &dto.FileEntity{
-			Name:      filepath.Base(torrentFile.Path()),
+			Name:      filepath.Base(path),
 			Path:      path,
 			PathHash:  hashutil.MD5Base64(path),
-			Mimetype:  mime.TypeByExtension(filepath.Ext(torrentFile.Path())),
+			Mimetype:  mime.TypeByExtension(filepath.Ext(path)),
 			Size:      convutils.Byte(torrentFile.Length()),
 			Completed: false,
 			Obj:       torrentFile,
 			Torrent:   &torrentMeta,
 		}
 
-		file.Meta, _ = r.ffmpegService.ExportMetadata(ctx, file.Location())
 		torrentMeta.AppendFile(file)
 	}
 

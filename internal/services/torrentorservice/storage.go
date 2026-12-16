@@ -1,198 +1,146 @@
 package torrentorservice
 
 import (
+	"bytes"
 	"context"
 	"os"
-	"strings"
-	"time"
+	"path/filepath"
+	"slices"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/cockroachdb/errors"
-	"github.com/rs/zerolog"
 
 	"github.com/teadove/torrentor/internal/dto"
 )
 
-func (r *Service) GetFileByInfoHashAndPath(
-	ctx context.Context,
-	infoHash metainfo.Hash,
-	filepath string,
-) (*dto.FileEntity, error) {
-	torrentEnt, err := r.GetOrCreateTorrentByInfoHash(ctx, infoHash)
-	if err != nil {
-		return nil, errors.Wrap(err, "error getting torrent by hash")
-	}
-
-	file, ok := torrentEnt.FilePathMap[filepath]
-	if !ok {
-		return nil, errors.New("file not found")
-	}
-
-	return file, nil
-}
-
-func (r *Service) UnpackIfNeeded(ctx context.Context, fileEnt *dto.FileEntity) error {
-	t0 := time.Now()
-
-	if fileEnt.Mimetype == dto.MatroskaMimeType {
-		err := r.unpackMatroska(ctx, fileEnt)
-		if err != nil {
-			return errors.Wrap(err, "failed to unpack matroska file")
-		}
-	}
-
-	zerolog.Ctx(ctx).
-		Info().
-		Object("file", fileEnt).
-		Str("elapsed", time.Since(t0).String()).
-		Msg("unpacked")
-
-	return nil
+type activeDownload struct {
+	entity *dto.TorrentEntity
+	stop   func()
+	done   <-chan struct{}
 }
 
 func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
 	r.hashToTorrentMu.RLock()
-	torrentEnt, ok := r.hashToTorrent[infoHash]
-	r.hashToTorrentMu.RUnlock()
+	defer r.hashToTorrentMu.RUnlock()
 
-	return torrentEnt, ok
-}
-
-func (r *Service) GetOrCreateTorrentByInfoHash(
-	ctx context.Context,
-	infoHash metainfo.Hash,
-) (*dto.TorrentEntity, error) {
-	r.hashToTorrentMu.RLock()
-	torrentEnt, ok := r.hashToTorrent[infoHash]
-	r.hashToTorrentMu.RUnlock()
-
-	if ok {
-		return torrentEnt, nil
-	}
-
-	torrentObj, err := r.torrentSupplier.GetTorrentByInfoHash(ctx, infoHash)
-	if err != nil {
-		return &dto.TorrentEntity{}, errors.Wrap(err, "error getting torrent obj")
-	}
-
-	torrentMeta, err := r.makeTorrentMeta(ctx, torrentObj)
-	if err != nil {
-		return &dto.TorrentEntity{}, errors.Wrap(err, "error getting torrent metadata")
-	}
-
-	r.hashToTorrentMu.Lock()
-	r.hashToTorrent[infoHash] = torrentMeta
-	r.hashToTorrentMu.Unlock()
-
-	return torrentMeta, nil
-}
-
-func (r *Service) DeleteTorrentByInfoHash(infoHash metainfo.Hash) bool {
-	r.hashToTorrentMu.RLock()
-	torrentEnt, ok := r.hashToTorrent[infoHash]
-	r.hashToTorrentMu.RUnlock()
-
+	download, ok := r.hashToTorrent[infoHash]
 	if !ok {
-		return false
+		return nil, false
+	}
+
+	return snapshotTorrent(download.entity), true
+}
+
+func (r *Service) ListOpenTorrents() []*dto.TorrentEntity {
+	r.hashToTorrentMu.RLock()
+	torrents := make([]*dto.TorrentEntity, 0, len(r.hashToTorrent))
+
+	for _, download := range r.hashToTorrent {
+		torrents = append(torrents, snapshotTorrent(download.entity))
+	}
+
+	r.hashToTorrentMu.RUnlock()
+
+	slices.SortFunc(torrents, func(first, second *dto.TorrentEntity) int {
+		return bytes.Compare(first.InfoHash[:], second.InfoHash[:])
+	})
+
+	return torrents
+}
+
+func snapshotTorrent(entity *dto.TorrentEntity) *dto.TorrentEntity {
+	snapshot := *entity
+	snapshot.FilePathMap = make(map[string]*dto.FileEntity, len(entity.FilePathMap))
+	snapshot.FileHashMap = make(map[string]*dto.FileEntity, len(entity.FileHashMap))
+
+	for path, file := range entity.FilePathMap {
+		fileSnapshot := *file
+		fileSnapshot.Torrent = &snapshot
+		snapshot.FilePathMap[path] = &fileSnapshot
+		snapshot.FileHashMap[file.PathHash] = &fileSnapshot
+	}
+
+	return &snapshot
+}
+
+func (r *Service) DeleteTorrentByInfoHash(ctx context.Context, infoHash metainfo.Hash) (bool, error) {
+	release, err := r.beginTorrentOperation(ctx, infoHash)
+	if err != nil {
+		return false, errors.Wrap(err, "start torrent deletion")
+	}
+
+	defer release()
+
+	pending, err := r.deletionPending(infoHash)
+	if err != nil {
+		return false, errors.Wrap(err, "check torrent deletion")
+	}
+
+	if !pending && r.activeTorrent(infoHash) == nil {
+		return false, nil
+	}
+
+	err = os.Mkdir(r.deletionPath(infoHash), 0o700)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return false, errors.Wrap(err, "record torrent deletion")
+	}
+
+	err = r.finishDeletion(infoHash)
+	if err != nil {
+		return false, errors.Wrap(err, "finish torrent deletion")
+	}
+
+	return true, nil
+}
+
+func (r *Service) activeTorrent(infoHash metainfo.Hash) *activeDownload {
+	r.hashToTorrentMu.RLock()
+	defer r.hashToTorrentMu.RUnlock()
+
+	return r.hashToTorrent[infoHash]
+}
+
+func (r *Service) finishDeletion(infoHash metainfo.Hash) error {
+	download := r.activeTorrent(infoHash)
+	if download != nil {
+		download.stop()
+		<-download.done
+
+		download.entity.Obj.Drop()
+	}
+
+	err := r.removeTorrentData(infoHash)
+	if err != nil {
+		return errors.Wrap(err, "remove torrent data")
+	}
+
+	err = os.Remove(r.deletionPath(infoHash))
+	if err != nil {
+		return errors.Wrap(err, "clear torrent deletion record")
 	}
 
 	r.hashToTorrentMu.Lock()
-	torrentEnt.Obj.Drop()
 	delete(r.hashToTorrent, infoHash)
-
-	_ = os.RemoveAll(torrentEnt.RootLocation())
-	_ = os.RemoveAll(torrentEnt.UnpackLocation())
 	r.hashToTorrentMu.Unlock()
 
-	return true
+	return nil
 }
 
-func (r *Service) ListOpenTorrents(ctx context.Context) ([]*dto.TorrentEntity, error) {
-	torrentsDir, err := os.ReadDir(r.torrentDataDir)
+func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
+	err := os.RemoveAll(filepath.Join(r.torrentDataDir, infoHash.String()))
 	if err != nil {
-		return nil, errors.Wrap(err, "error reading torrent dir")
+		return errors.Wrap(err, "remove torrent payload")
 	}
 
-	var (
-		torrents   = make([]*dto.TorrentEntity, 0, 5)
-		torrentEnt *dto.TorrentEntity
-		ok         bool
-	)
-
-	for _, file := range torrentsDir {
-		if !file.IsDir() || strings.HasPrefix(file.Name(), ".") {
-			continue
-		}
-
-		hash := metainfo.Hash{}
-
-		err = hash.FromHexString(file.Name())
-		if err != nil {
-			zerolog.Ctx(ctx).
-				Error().
-				Stack().Err(err).
-				Str("infoHash", file.Name()).
-				Msg("failed.to.parse.info.hash")
-
-			continue
-		}
-
-		torrentEnt, ok = r.GetTorrentByInfoHash(hash)
-		if !ok {
-			zerolog.Ctx(ctx).
-				Error().
-				Str("infoHash", file.Name()).
-				Msg("torrent.not.found")
-
-			continue
-		}
-
-		torrents = append(torrents, torrentEnt)
-	}
-
-	return torrents, nil
-}
-
-func (r *Service) listCreatedTorrents(ctx context.Context) ([]*dto.TorrentEntity, error) {
-	torrentsDir, err := os.ReadDir(r.torrentDataDir)
+	err = os.RemoveAll(filepath.Join(r.unpackDataDir, infoHash.String()))
 	if err != nil {
-		return nil, errors.Wrap(err, "error reading torrent dir")
+		return errors.Wrap(err, "remove unpacked files")
 	}
 
-	var (
-		torrents   = make([]*dto.TorrentEntity, 0, 5)
-		torrentEnt *dto.TorrentEntity
-	)
-
-	for _, file := range torrentsDir {
-		if !file.IsDir() || strings.HasPrefix(file.Name(), ".") {
-			continue
-		}
-
-		hash := metainfo.Hash{}
-
-		err = hash.FromHexString(file.Name())
-		if err != nil {
-			zerolog.Ctx(ctx).Error().
-				Stack().Err(err).
-				Str("infoHash", file.Name()).
-				Msg("failed.to.parse.info.hash")
-
-			continue
-		}
-
-		torrentEnt, err = r.GetOrCreateTorrentByInfoHash(ctx, hash)
-		if err != nil {
-			zerolog.Ctx(ctx).Error().
-				Stack().Err(err).
-				Str("infoHash", file.Name()).
-				Msg("torrent.not.found")
-
-			continue
-		}
-
-		torrents = append(torrents, torrentEnt)
+	err = os.Remove(r.metadataPath(infoHash))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Wrap(err, "remove torrent metadata")
 	}
 
-	return torrents, nil
+	return nil
 }
