@@ -37,6 +37,8 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	app.Use(fiberutils.MiddlewareCtxTimeout(time.Minute))
 	app.Use(cors.New(cors.ConfigDefault))
 
+	registerWebRoutes(app)
+
 	api := app.Group("/api")
 	api.Get("/torrents", r.listTorrents)
 	api.Get("/stats", r.statsTorrents)

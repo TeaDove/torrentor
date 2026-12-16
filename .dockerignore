@@ -2,5 +2,3 @@
 **/.test
 bootstrap
 data
-frontend/build
-frontend/node_modules
