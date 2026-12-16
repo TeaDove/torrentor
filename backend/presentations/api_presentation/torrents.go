@@ -1,12 +1,14 @@
 package api_presentation
 
 import (
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 	"github.com/pkg/errors"
 )
 
-func (r *Presentation) statsTorrents(c *fiber.Ctx) error {
-	serviceStats, _, err := r.torrentorService.Stats(c.UserContext())
+const torrentNotFoundMessage = "torrent not found"
+
+func (r *Presentation) statsTorrents(c fiber.Ctx) error {
+	serviceStats, _, err := r.torrentorService.Stats(c.Context())
 	if err != nil {
 		return errors.Wrap(err, "failed to get stats")
 	}
@@ -14,7 +16,7 @@ func (r *Presentation) statsTorrents(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"serviceStats": serviceStats})
 }
 
-func (r *Presentation) download(c *fiber.Ctx) error {
+func (r *Presentation) download(c fiber.Ctx) error {
 	type Request struct {
 		Magnet string `json:"magnet" validate:"required"`
 	}
@@ -24,7 +26,7 @@ func (r *Presentation) download(c *fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	torrent, err := r.torrentorService.DownloadAndSaveFromMagnet(c.UserContext(), req.Magnet)
+	torrent, err := r.torrentorService.DownloadAndSaveFromMagnet(c.Context(), req.Magnet)
 	if err != nil {
 		return errors.Wrap(err, "failed to start download")
 	}
@@ -32,8 +34,8 @@ func (r *Presentation) download(c *fiber.Ctx) error {
 	return c.JSON(torrent)
 }
 
-func (r *Presentation) listTorrents(c *fiber.Ctx) error {
-	torrents, err := r.torrentorService.ListOpenTorrents(c.UserContext())
+func (r *Presentation) listTorrents(c fiber.Ctx) error {
+	torrents, err := r.torrentorService.ListOpenTorrents(c.Context())
 	if err != nil {
 		return errors.Wrap(err, "failed to get torrents")
 	}
@@ -41,7 +43,7 @@ func (r *Presentation) listTorrents(c *fiber.Ctx) error {
 	return c.JSON(torrents)
 }
 
-func (r *Presentation) getTorrent(c *fiber.Ctx) error {
+func (r *Presentation) getTorrent(c fiber.Ctx) error {
 	infoHash, err := getInfoHashParams(c)
 	if err != nil {
 		return errors.WithStack(err)
@@ -49,13 +51,13 @@ func (r *Presentation) getTorrent(c *fiber.Ctx) error {
 
 	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	return c.JSON(torrent)
 }
 
-func (r *Presentation) getTorrentFile(c *fiber.Ctx) error {
+func (r *Presentation) getTorrentFile(c fiber.Ctx) error {
 	infoHash, err := getInfoHashParams(c)
 	if err != nil {
 		return errors.WithStack(err)
@@ -65,7 +67,7 @@ func (r *Presentation) getTorrentFile(c *fiber.Ctx) error {
 
 	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	file, ok := torrent.FileHashMap[pathHash]
@@ -73,10 +75,10 @@ func (r *Presentation) getTorrentFile(c *fiber.Ctx) error {
 		return &fiber.Error{Code: fiber.StatusNotFound, Message: "file not found"}
 	}
 
-	return c.SendFile(file.Location())
+	return c.SendFile(file.Location(), fiber.SendFile{ByteRange: true})
 }
 
-func (r *Presentation) deleteTorrent(c *fiber.Ctx) error {
+func (r *Presentation) deleteTorrent(c fiber.Ctx) error {
 	infoHash, err := getInfoHashParams(c)
 	if err != nil {
 		return errors.WithStack(err)
@@ -84,7 +86,7 @@ func (r *Presentation) deleteTorrent(c *fiber.Ctx) error {
 
 	ok := r.torrentorService.DeleteTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	return c.JSON(fiber.Map{"success": true})

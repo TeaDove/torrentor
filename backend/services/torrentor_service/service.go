@@ -11,10 +11,12 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 
-	"github.com/go-co-op/gocron"
+	"github.com/go-co-op/gocron/v2"
 	"github.com/pkg/errors"
-	"github.com/teadove/teasutils/utils/must_utils"
+	"github.com/rs/zerolog"
 )
+
+const restartInterval = 5 * time.Minute
 
 type Service struct {
 	torrentSupplier *torrent_supplier.Supplier
@@ -31,7 +33,7 @@ func NewService(
 	ctx context.Context,
 	torrentSupplier *torrent_supplier.Supplier,
 	ffmpegService *ffmpeg_service.Service,
-	scheduler *gocron.Scheduler,
+	scheduler gocron.Scheduler,
 	torrentDataDir string,
 	unpackDataDir string,
 ) (*Service, error) {
@@ -53,10 +55,17 @@ func NewService(
 		return nil, errors.Wrap(err, "failed to read torrent data dir")
 	}
 
-	_, err = scheduler.
-		//nolint: mnd // TODO move to settings
-		Every(5*time.Minute).
-		Do(must_utils.DoOrLog(r.restartDownloadForAllTorrents, "failed to restart download"), ctx)
+	_, err = scheduler.NewJob(
+		gocron.DurationJob(restartInterval),
+		gocron.NewTask(func(jobContext context.Context) {
+			runErr := r.restartDownloadForAllTorrents(jobContext)
+			if runErr != nil {
+				zerolog.Ctx(jobContext).Error().Err(runErr).Msg("failed to restart download")
+			}
+		}),
+		gocron.WithContext(ctx),
+		gocron.WithStartAt(gocron.WithStartImmediately()),
+	)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to schedule job")
 	}

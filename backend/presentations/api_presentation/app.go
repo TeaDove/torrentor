@@ -1,6 +1,7 @@
 package api_presentation
 
 import (
+	"context"
 	"time"
 	"torrentor/backend/services/torrentor_service"
 	"torrentor/backend/utils/validators_utils"
@@ -8,10 +9,10 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/pkg/errors"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/cors"
-	recover2 "github.com/gofiber/fiber/v2/middleware/recover"
-	"github.com/teadove/teasutils/fiber_utils"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
+	recovery "github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/teadove/teasutils/fiberutils"
 )
 
 type Presentation struct {
@@ -22,14 +23,14 @@ func NewPresentation(torrentorService *torrentor_service.Service) *Presentation 
 	return &Presentation{torrentorService: torrentorService}
 }
 
-func (r *Presentation) BuildApp() *fiber.App {
+func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
-		ErrorHandler: fiber_utils.ErrHandler(),
+		ErrorHandler: fiberutils.ErrHandler(),
 	})
-	app.Use(recover2.New(recover2.Config{EnableStackTrace: true}))
-	app.Use(fiber_utils.MiddlewareLogger())
-	app.Use(fiber_utils.MiddlewareCtxTimeout(time.Minute))
+	app.Use(recovery.New(recovery.Config{EnableStackTrace: true}))
+	app.Use(fiberutils.MiddlewareLogger(ctx))
+	app.Use(fiberutils.MiddlewareCtxTimeout(time.Minute))
 	app.Use(cors.New(cors.ConfigDefault))
 
 	api := app.Group("/api")
@@ -44,27 +45,27 @@ func (r *Presentation) BuildApp() *fiber.App {
 	return app
 }
 
-func parseJSON[T any](c *fiber.Ctx) (T, error) {
-	var v = new(T)
+func parseJSON[T any](c fiber.Ctx) (T, error) {
+	var value T
 
-	err := c.BodyParser(v)
+	err := c.Bind().Body(&value)
 	if err != nil {
-		return *v, sentUnprocessable(errors.Wrap(err, "failed to body parse"))
+		return value, sentUnprocessable(errors.Wrap(err, "failed to body parse"))
 	}
 
-	err = validators_utils.Validate.Struct(v)
+	err = validators_utils.Validate.Struct(value)
 	if err != nil {
-		return *v, sentUnprocessable(errors.Wrap(err, "failed to validate"))
+		return value, sentUnprocessable(errors.Wrap(err, "failed to validate"))
 	}
 
-	return *v, nil
+	return value, nil
 }
 
 func sentUnprocessable(err error) error {
 	return &fiber.Error{Code: fiber.StatusUnprocessableEntity, Message: err.Error()}
 }
 
-func getInfoHashParams(c *fiber.Ctx) (metainfo.Hash, error) {
+func getInfoHashParams(c fiber.Ctx) (metainfo.Hash, error) {
 	var hash metainfo.Hash
 
 	err := hash.FromHexString(c.Params("infoHash"))

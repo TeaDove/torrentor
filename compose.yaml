@@ -1,0 +1,17 @@
+services:
+  torrentor:
+    build: .
+    ports:
+      - "127.0.0.1:${TORRENTOR_HTTP_PORT:-8080}:8080"
+    volumes:
+      - torrentor-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/stats"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  torrentor-data:

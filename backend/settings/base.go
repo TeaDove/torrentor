@@ -3,7 +3,7 @@ package settings
 import (
 	"time"
 
-	"github.com/teadove/teasutils/utils/settings_utils"
+	"github.com/teadove/teasutils/serviceutils/settingsutils"
 )
 
 type baseSettings struct {
@@ -15,9 +15,8 @@ type baseSettings struct {
 	URL string `env:"URL" envDefault:"0.0.0.0:8080"`
 }
 
-// Settings
-// nolint: gochecknoglobals // need it
-var Settings = settings_utils.MustGetSetting[baseSettings]("TORRENTOR_")
+//nolint:gochecknoglobals // need it
+var Settings = settingsutils.MustGetSetting[baseSettings]("TORRENTOR_")
 
 func init() { //nolint:gochecknoinits // required for started at
 	Settings.StartedAt = time.Now().UTC()

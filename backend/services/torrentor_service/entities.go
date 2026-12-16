@@ -9,7 +9,7 @@ import (
 	"torrentor/backend/utils/hash"
 
 	"github.com/pkg/errors"
-	"github.com/teadove/teasutils/utils/conv_utils"
+	"github.com/teadove/teasutils/utils/convutils"
 
 	"github.com/anacrolix/torrent"
 )
@@ -52,7 +52,7 @@ func (r *Service) makeTorrentMeta(ctx context.Context, torrentObj *torrent.Torre
 			Path:      path,
 			PathHash:  hash.Sha1Base64Hash(path),
 			Mimetype:  mime.TypeByExtension(filepath.Ext(torrentFile.Path())),
-			Size:      conv_utils.Byte(torrentFile.Length()),
+			Size:      convutils.Byte(torrentFile.Length()),
 			Completed: false,
 			Obj:       torrentFile,
 			Torrent:   &torrentMeta,
