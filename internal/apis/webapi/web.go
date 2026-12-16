@@ -30,3 +30,9 @@ func serveWebAsset(contentType, body string) fiber.Handler {
 		return c.SendString(body)
 	}
 }
+
+func sandboxFileResponse(c fiber.Ctx) error {
+	c.Set(fiber.HeaderContentSecurityPolicy, "sandbox")
+
+	return c.Next()
+}

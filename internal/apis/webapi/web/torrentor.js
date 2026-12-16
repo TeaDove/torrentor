@@ -213,8 +213,8 @@ function fileRow(file, infoHash, watch) {
   label.append(node("span", file.name, "file-name"), node("p", facts.join(" · "), "file-info"));
   row.append(label);
 
-  if (file.completed && file.pathHash) {
-    const url = "/api" + torrentURL(infoHash) + "/files/" + encodeURIComponent(file.pathHash);
+  if (file.completed && /^[A-Za-z0-9_-]+={0,2}$/.test(file.pathHash ?? "")) {
+    const url = "/api" + torrentURL(infoHash) + "/files/" + file.pathHash;
     const actions = node("div", undefined, "file-actions");
     const download = node("a", "Download", "download");
     download.href = url;

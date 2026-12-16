@@ -44,7 +44,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Get("/stats", r.statsTorrents)
 
 	api.Get("/torrents/:infoHash", r.getTorrent)
-	api.Get("/torrents/:infoHash/files/:pathHash", r.getTorrentFile)
+	api.Get("/torrents/:infoHash/files/:pathHash", sandboxFileResponse, r.getTorrentFile)
 	api.Delete("/torrents/:infoHash", r.deleteTorrent)
 	api.Post("/torrents/download", r.download)
 

@@ -19,6 +19,7 @@ func TestWebRoutes(t *testing.T) {
 		path        string
 		status      int
 		contentType string
+		policy      string
 		body        string
 	}{
 		{
@@ -50,6 +51,14 @@ func TestWebRoutes(t *testing.T) {
 			body:        "function startHome()",
 		},
 		{
+			name:        "invalid file request",
+			path:        "/api/torrents/not-a-hash/files/fixture",
+			status:      http.StatusUnprocessableEntity,
+			contentType: "application/json",
+			policy:      "sandbox",
+			body:        "failed to get info hash",
+		},
+		{
 			name:        "missing API route",
 			path:        "/api/missing",
 			status:      http.StatusNotFound,
@@ -71,6 +80,7 @@ func TestWebRoutes(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, testCase.status, response.StatusCode)
+			require.Equal(t, testCase.policy, response.Header.Get("Content-Security-Policy"))
 			require.Contains(t, response.Header.Get("Content-Type"), testCase.contentType)
 			require.Contains(t, string(body), testCase.body)
 		})
