@@ -11,7 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
-	"github.com/gofiber/fiber/v3/middleware/recover"
+	recovery "github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/teadove/teasutils/fiberutils"
 )
 
@@ -28,7 +28,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 		Immutable:    true,
 		ErrorHandler: fiberutils.ErrHandler(),
 	})
-	app.Use(recover.New(recover.Config{EnableStackTrace: true}))
+	app.Use(recovery.New(recovery.Config{EnableStackTrace: true}))
 	app.Use(fiberutils.MiddlewareLogger(ctx))
 	app.Use(fiberutils.MiddlewareCtxTimeout(time.Minute))
 	app.Use(cors.New(cors.ConfigDefault))

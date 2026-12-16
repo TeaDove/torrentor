@@ -5,6 +5,8 @@ import (
 	"github.com/pkg/errors"
 )
 
+const torrentNotFoundMessage = "torrent not found"
+
 func (r *Presentation) statsTorrents(c fiber.Ctx) error {
 	serviceStats, _, err := r.torrentorService.Stats(c.Context())
 	if err != nil {
@@ -49,7 +51,7 @@ func (r *Presentation) getTorrent(c fiber.Ctx) error {
 
 	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	return c.JSON(torrent)
@@ -65,7 +67,7 @@ func (r *Presentation) getTorrentFile(c fiber.Ctx) error {
 
 	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	file, ok := torrent.FileHashMap[pathHash]
@@ -84,7 +86,7 @@ func (r *Presentation) deleteTorrent(c fiber.Ctx) error {
 
 	ok := r.torrentorService.DeleteTorrentByInfoHash(infoHash)
 	if !ok {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "torrent not found"}
+		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
 	return c.JSON(fiber.Map{"success": true})

@@ -16,7 +16,8 @@ type baseSettings struct {
 }
 
 // Settings
-// nolint: gochecknoglobals // need it
+//
+//nolint:gochecknoglobals // need it
 var Settings = settingsutils.MustGetSetting[baseSettings]("TORRENTOR_")
 
 func init() { //nolint:gochecknoinits // required for started at

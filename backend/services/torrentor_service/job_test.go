@@ -15,26 +15,20 @@ import (
 func getService(ctx context.Context, t *testing.T) *Service {
 	t.Helper()
 
-	scheduler, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, scheduler.Shutdown()) })
-
 	torrentDataDir := t.TempDir()
-
+	unpackDataDir := t.TempDir()
 	torrentSupplier, err := torrent_supplier.NewSupplier(ctx, torrentDataDir)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, torrentSupplier.Close(ctx)) })
 
 	ffmpegService, err := ffmpeg_service.NewService(ctx)
 	require.NoError(t, err)
 
-	torrentorService, err := NewService(
-		ctx,
-		torrentSupplier,
-		ffmpegService,
-		scheduler,
-		torrentDataDir,
-		t.TempDir(),
-	)
+	scheduler, err := gocron.NewScheduler(gocron.WithLocation(time.UTC))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, scheduler.Shutdown()) })
+
+	torrentorService, err := NewService(ctx, torrentSupplier, ffmpegService, scheduler, torrentDataDir, unpackDataDir)
 	require.NoError(t, err)
 
 	scheduler.Start()
