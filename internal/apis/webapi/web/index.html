@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Torrentor</title>
+  <link rel="stylesheet" href="/assets/torrentor.css">
+  <script type="module" src="/assets/torrentor.js"></script>
+</head>
+<body>
+  <main>
+    <section id="home" hidden>
+      <h1>Torrentor</h1>
+      <form id="magnet-form">
+        <label for="magnet">Magnet link</label>
+        <div class="form-controls">
+          <input id="magnet" type="text" required autocomplete="off" spellcheck="false">
+          <button id="add" type="submit" disabled>Add</button>
+        </div>
+      </form>
+      <p id="add-status" role="status" hidden></p>
+      <div class="section-header">
+        <h2>Torrents</h2>
+        <button id="refresh" type="button" class="secondary">Refresh</button>
+      </div>
+      <p id="list-status" role="status">Loading torrents…</p>
+      <p id="delete-status" role="status" hidden></p>
+      <ul id="torrents" class="torrent-list"></ul>
+      <details class="stats" open>
+        <summary>Service stats</summary>
+        <pre id="stats">Loading stats…</pre>
+      </details>
+    </section>
+    <section id="detail" hidden>
+      <a href="/">Back to torrents</a>
+      <h1 id="torrent-name">Torrent details</h1>
+      <p id="detail-status" role="status">Loading torrent details…</p>
+      <div id="detail-content" hidden>
+        <dl id="torrent-info" class="torrent-info"></dl>
+        <h2 id="files-heading">Files</h2>
+        <p id="files-empty" hidden>No files found.</p>
+        <ul id="files" class="file-tree"></ul>
+      </div>
+    </section>
+    <noscript>Enable JavaScript to use Torrentor.</noscript>
+  </main>
+  <dialog id="player" aria-labelledby="video-title">
+    <div class="player-content">
+      <div class="section-header">
+        <h2 id="video-title"></h2>
+        <form method="dialog">
+          <button type="submit" class="secondary">Close</button>
+        </form>
+      </div>
+      <p id="video-status" role="status" hidden></p>
+      <video id="video" controls preload="metadata" playsinline></video>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -37,12 +37,14 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	app.Use(fiberutils.MiddlewareCtxTimeout(time.Minute))
 	app.Use(cors.New(cors.ConfigDefault))
 
+	registerWebRoutes(app)
+
 	api := app.Group("/api")
 	api.Get("/torrents", r.listTorrents)
 	api.Get("/stats", r.statsTorrents)
 
 	api.Get("/torrents/:infoHash", r.getTorrent)
-	api.Get("/torrents/:infoHash/files/:pathHash", r.getTorrentFile)
+	api.Get("/torrents/:infoHash/files/:pathHash", sandboxFileResponse, r.getTorrentFile)
 	api.Delete("/torrents/:infoHash", r.deleteTorrent)
 	api.Post("/torrents/download", r.download)
 
