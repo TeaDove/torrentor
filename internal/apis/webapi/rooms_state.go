@@ -222,10 +222,11 @@ func (r *watchRoom) disconnect(viewer string) {
 	if viewer == "" {
 		r.hosts--
 
-		if r.hosts == 0 && r.state.Playing {
+		if r.hosts == 0 && !r.closed {
 			now := time.Now()
 			r.state.Position = r.positionAt(now)
 			r.state.Playing = false
+			r.state.Revision++
 			r.updated = now
 			r.notify()
 		}

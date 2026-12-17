@@ -112,10 +112,15 @@ func TestWatchRoomPausesWhenLastHostDisconnects(t *testing.T) {
 	require.True(t, open)
 	require.False(t, paused.Playing)
 	require.GreaterOrEqual(t, paused.Position, playing.Position)
-	require.EqualValues(t, 1, paused.Revision)
-	require.ErrorIs(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 2}), fiber.ErrConflict)
+	require.EqualValues(t, 2, paused.Revision)
+	require.ErrorIs(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 3}), fiber.ErrConflict)
 	require.True(t, room.connect(""))
-	require.NoError(t, room.update(roomPlayback{Position: paused.Position, Playing: true, Rate: 1, Revision: 2}))
+	require.NoError(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 2}))
+
+	reconnected, _, _ := room.snapshot()
+	require.False(t, reconnected.Playing)
+	require.InDelta(t, paused.Position, reconnected.Position, 0)
+	require.NoError(t, room.update(roomPlayback{Position: paused.Position, Playing: true, Rate: 1, Revision: 3}))
 }
 
 func TestEndMatchingRoomsNotifiesViewers(t *testing.T) {
