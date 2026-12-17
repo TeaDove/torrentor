@@ -26,8 +26,9 @@
     <section id="home" hidden>
       <div class="page-heading">
         <h1>Torrents</h1>
-        <button id="refresh" type="button" class="button secondary">Refresh</button>
+        <button id="pause-all" type="button" class="button secondary" disabled>Pause all</button>
       </div>
+      <p id="pause-all-status" class="feedback" role="status" hidden></p>
       <div class="dashboard">
         <div class="download-list">
           <form id="magnet-form" class="panel magnet-form">
@@ -45,16 +46,20 @@
               <label class="sr-only" for="torrent-search">Search torrents</label>
               <input id="torrent-search" class="field" type="search" placeholder="Search torrents"
                 autocomplete="off" spellcheck="false">
-              <label class="sr-only" for="torrent-filter">Torrent status</label>
-              <select id="torrent-filter" class="field">
-                <option value="all">All statuses</option>
-                <option value="active">In progress</option>
-                <option value="complete">Completed</option>
-              </select>
             </div>
             <p id="list-status" class="list-feedback feedback" role="status">Loading torrents…</p>
-            <p id="delete-status" class="list-feedback feedback" role="status" hidden></p>
-            <ul id="torrents" class="torrent-list"></ul>
+            <table class="torrent-table" aria-label="Torrents" hidden>
+              <colgroup><col><col><col><col></colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Created</th>
+                </tr>
+              </thead>
+              <tbody id="torrents"></tbody>
+            </table>
           </section>
         </div>
 
@@ -75,8 +80,12 @@
       <a class="back-link" href="./">← All torrents</a>
       <div class="page-heading">
         <h1 id="torrent-name">Torrent details</h1>
-        <button id="refresh-detail" type="button" class="button secondary">Refresh</button>
+        <div id="detail-actions" class="detail-actions" hidden>
+          <button id="pause-torrent" type="button" class="button secondary">Pause torrent</button>
+          <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
+        </div>
       </div>
+      <p id="torrent-action-status" class="feedback" role="status" hidden></p>
       <p id="detail-status" class="feedback" role="status">Loading torrent details…</p>
       <div id="detail-content" hidden>
         <dl id="torrent-info" class="panel torrent-info"></dl>
@@ -95,9 +104,12 @@
       <h2 id="delete-title">Delete torrent?</h2>
       <p id="delete-name" class="delete-name"></p>
       <p id="delete-description">This removes the torrent and its files from the server.</p>
+      <label class="delete-confirmation" for="delete-confirmation">Type <strong>DELETE</strong> to confirm</label>
+      <input id="delete-confirmation" class="field" pattern="DELETE" autocomplete="off" spellcheck="false"
+        required autofocus>
       <div class="dialog-actions">
-        <button type="submit" value="cancel" class="button secondary" autofocus>Cancel</button>
-        <button type="submit" value="delete" class="button danger">Delete files</button>
+        <button id="cancel-delete" type="button" class="button secondary">Cancel</button>
+        <button id="confirm-delete" type="submit" value="delete" class="button danger" disabled>Delete files</button>
       </div>
     </form>
   </dialog>
