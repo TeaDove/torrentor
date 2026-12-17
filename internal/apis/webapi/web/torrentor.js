@@ -331,7 +331,7 @@ function renderFacts(torrent) {
   }
 }
 
-function fileRow(file, torrent, watch, setPriority) {
+function fileRow(file, torrent, setPriority) {
   const row = node("div", undefined, "file-row");
   const label = node("div", undefined, "file-description");
   const facts = [bytes(file.size)];
@@ -367,10 +367,11 @@ function fileRow(file, torrent, watch, setPriority) {
     actions.append(download);
 
     if (file.mimetype?.startsWith("video/")) {
-      const play = node("button", "Watch", "button primary");
-      play.type = "button";
+      const play = node("a", "Watch", "button primary");
+      play.href = appURL(torrentURL(torrent.infoHash) + "/watch/" + file.pathHash);
+      play.target = "_blank";
+      play.rel = "noopener";
       play.id = "watch-" + file.pathHash;
-      play.addEventListener("click", () => watch(file.name, url));
       actions.append(play);
     }
   }
@@ -415,41 +416,12 @@ function renderFileTree(list, tree, controls, parent = "") {
 
   for (const file of tree.files.sort((first, second) => first.name.localeCompare(second.name))) {
     const item = node("li");
-    item.append(fileRow(file, controls.torrent, controls.watch, controls.setPriority));
+    item.append(fileRow(file, controls.torrent, controls.setPriority));
     list.append(item);
   }
 }
 
-function videoPlayer() {
-  const dialog = byId("player");
-  const video = byId("video");
-  const videoStatus = byId("video-status");
-  const title = byId("video-title");
-
-  video.addEventListener("loadedmetadata", () => {
-    if (dialog.open) status(videoStatus, "");
-  });
-  video.addEventListener("error", () => {
-    if (dialog.open) status(videoStatus, "Could not load the video.", true);
-  });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
-  });
-  dialog.addEventListener("close", () => {
-    video.pause();
-    video.removeAttribute("src");
-    video.load();
-  });
-
-  return (name, url) => {
-    title.textContent = name;
-    status(videoStatus, "Loading video…");
-    dialog.showModal();
-    video.src = url;
-  };
-}
-
-function renderDetail(torrent, watch, setPriority) {
+function renderDetail(torrent, setPriority) {
   const name = torrent.name || torrent.infoHash;
   const files = Object.values(torrent.filePathMap ?? {});
   const list = byId("files");
@@ -462,10 +434,20 @@ function renderDetail(torrent, watch, setPriority) {
   byId("files-heading").textContent = "Files (" + files.length + ")";
   byId("files-empty").hidden = files.length > 0;
   byId("pause-torrent").textContent = torrent.paused ? "Resume torrent" : "Pause torrent";
+  const download = byId("download-torrent");
+  if (torrent.completed) {
+    download.href = apiURL(torrentURL(torrent.infoHash) + "/archive");
+    download.removeAttribute("aria-disabled");
+    download.removeAttribute("title");
+  } else {
+    download.removeAttribute("href");
+    download.setAttribute("aria-disabled", "true");
+    download.title = "Available when the torrent finishes downloading";
+  }
   renderFacts(torrent);
 
   list.replaceChildren();
-  renderFileTree(list, fileTree(files), { torrent, watch, setPriority, closedFolders });
+  renderFileTree(list, fileTree(files), { torrent, setPriority, closedFolders });
   if (focused?.id) byId(focused.id)?.focus({ preventScroll: true });
   if (activeFolder) {
     const folder = [...list.querySelectorAll("details")].find((item) => item.dataset.path === activeFolder);
@@ -505,7 +487,6 @@ function startDetail(encodedHash) {
   const actionStatus = byId("torrent-action-status");
   const pause = byId("pause-torrent");
   const deleteButton = byId("delete-torrent");
-  const watch = videoPlayer();
   let torrent;
   let busy = false;
   let revision = 0;
@@ -524,7 +505,7 @@ function startDetail(encodedHash) {
       if (currentRevision !== revision) return;
 
       torrent = next;
-      renderDetail(torrent, watch, setPriority);
+      renderDetail(torrent, setPriority);
       disableActions(busy);
     } catch (error) {
       if (currentRevision !== revision) return;

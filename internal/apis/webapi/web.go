@@ -5,6 +5,7 @@ import (
 	"html"
 	"strings"
 
+	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -13,6 +14,9 @@ var indexHTML string
 
 //go:embed web/login.html
 var loginHTML string
+
+//go:embed web/watch.html
+var watchHTML string
 
 //go:embed web/torrentor.css
 var stylesheet string
@@ -36,6 +40,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	index := r.serveHTML(indexHTML)
 	site.Get("/", r.requirePage, index)
 	site.Get("/torrents/:infoHash", r.requirePage, index)
+	site.Get("/torrents/:infoHash/watch/:pathHash", r.requirePage, r.watchVideo)
 	site.Get("/login", r.serveHTML(loginHTML))
 
 	site.Get("/assets/torrentor.css", serveWebAsset("text/css; charset=utf-8", stylesheet))
@@ -50,11 +55,40 @@ func (r *Presentation) serveHTML(document string) fiber.Handler {
 	document = strings.ReplaceAll(document, "{{base_href}}", html.EscapeString(r.basePath+"/"))
 
 	return func(c fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, noStore)
-		c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
-
-		return c.SendString(document)
+		return sendHTML(c, document)
 	}
+}
+
+func (r *Presentation) watchVideo(c fiber.Ctx) error {
+	file, err := r.findTorrentFile(c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if !file.IsVideo() {
+		return fiber.NewError(fiber.StatusNotFound, "video not found")
+	}
+
+	if !file.Completed {
+		return fiber.NewError(fiber.StatusConflict, "video download is not complete")
+	}
+
+	detail := "torrents/" + file.Torrent.InfoHash.String()
+	document := strings.NewReplacer(
+		"{{base_href}}", html.EscapeString(r.basePath+"/"),
+		"{{video_title}}", html.EscapeString(file.Name),
+		"{{video_source}}", html.EscapeString("api/"+detail+"/files/"+file.PathHash),
+		"{{torrent_page}}", html.EscapeString(detail),
+	).Replace(watchHTML)
+
+	return sendHTML(c, document)
+}
+
+func sendHTML(c fiber.Ctx, document string) error {
+	c.Set(fiber.HeaderCacheControl, noStore)
+	c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+
+	return c.SendString(document)
 }
 
 func serveWebScript(body string) fiber.Handler {

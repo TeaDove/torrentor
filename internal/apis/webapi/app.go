@@ -63,6 +63,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Put("/downloads/pause", r.setAllPaused)
 
 	api.Get("/torrents/:infoHash", r.getTorrent)
+	api.Get("/torrents/:infoHash/archive", r.getTorrentArchive)
 	api.Put("/torrents/:infoHash/pause", r.setTorrentPaused)
 	api.Put("/torrents/:infoHash/files/:pathHash/priority", r.setFilePriority)
 	api.Get("/torrents/:infoHash/files/:pathHash", sandboxFileResponse, r.getTorrentFile)

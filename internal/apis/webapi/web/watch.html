@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <base href="{{base_href}}">
+  <title>{{video_title}} · Torrentor</title>
+  <link rel="stylesheet" href="assets/torrentor.css">
+</head>
+<body>
+  <main class="shell main watch-page">
+    <a class="back-link" href="{{torrent_page}}">← Torrent details</a>
+    <h1>{{video_title}}</h1>
+    <video src="{{video_source}}" controls autoplay playsinline></video>
+    <a class="button secondary" href="{{video_source}}" download>Download video</a>
+  </main>
+</body>
+</html>

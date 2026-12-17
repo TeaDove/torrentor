@@ -81,6 +81,8 @@
       <div class="page-heading">
         <h1 id="torrent-name">Torrent details</h1>
         <div id="detail-actions" class="detail-actions" hidden>
+          <a id="download-torrent" class="button primary" aria-disabled="true"
+            title="Available when the torrent finishes downloading" download>Download ZIP</a>
           <button id="pause-torrent" type="button" class="button secondary">Pause torrent</button>
           <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
         </div>
@@ -114,18 +116,6 @@
     </form>
   </dialog>
 
-  <dialog id="player" aria-labelledby="video-title">
-    <div class="dialog-content player-content">
-      <div class="player-header">
-        <h2 id="video-title"></h2>
-        <form method="dialog">
-          <button type="submit" class="button secondary">Close</button>
-        </form>
-      </div>
-      <p id="video-status" class="feedback" role="status" hidden></p>
-      <video id="video" controls preload="metadata" playsinline></video>
-    </div>
-  </dialog>
   <template id="account-template">
     <span id="account-nickname"></span>
     <button id="open-preferences" class="button secondary" type="button">Settings</button>

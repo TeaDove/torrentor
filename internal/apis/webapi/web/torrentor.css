@@ -235,12 +235,12 @@ h2 {
   cursor: pointer;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.button:disabled {
+.button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.62;
   cursor: not-allowed;
 }
@@ -251,7 +251,7 @@ h2 {
   color: var(--on-accent);
 }
 
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
   color: var(--on-accent);
@@ -534,23 +534,20 @@ dialog::backdrop { background: #0c1713a0; }
   margin-block-start: 1rem;
 }
 
-#player { width: min(100% - 1rem, 60rem); }
-
-.player-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+.watch-page h1 {
+  margin-block: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
-video {
+.watch-page video {
   display: block;
   width: 100%;
-  max-height: 72vh;
-  margin-block-start: 0.75rem;
+  max-height: 75vh;
   background: #101914;
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
 }
+
+.watch-page .button { margin-block-start: 0.75rem; }
 
 @media (max-width: 35.99rem) {
   .torrent-table { font-size: 0.8125rem; }
