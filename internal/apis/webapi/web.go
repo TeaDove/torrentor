@@ -3,7 +3,9 @@ package webapi
 import (
 	_ "embed"
 	"html"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
@@ -20,6 +22,12 @@ var watchHTML string
 
 //go:embed web/watch.js
 var watchScript string
+
+//go:embed web/watchhistory.js
+var watchHistoryScript string
+
+//go:embed web/favicon.png
+var favicon string
 
 //go:embed web/vendor/hls.min.js
 var hlsScript string
@@ -51,6 +59,7 @@ var pathsScript string
 func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	index := r.serveHTML(indexHTML)
 	site.Get("/", r.requirePage, index)
+	site.Get("/history", r.requirePage, index)
 	site.Get("/torrents/:infoHash", r.requirePage, index)
 	site.Get("/torrents/:infoHash/watch/:pathHash", r.requirePage, r.watchVideo)
 	site.Get("/login", r.serveHTML(loginHTML))
@@ -62,6 +71,8 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/watchhistory.js", serveWebScript(watchHistoryScript))
+	site.Get("/assets/favicon.png", serveWebAsset("image/png", favicon))
 	site.Get("/assets/hls.min.js", serveWebScript(hlsScript))
 	site.Get("/assets/hls.LICENSE", serveWebAsset("text/plain; charset=utf-8", hlsLicense+"\n"+apacheLicense))
 }
@@ -101,6 +112,8 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		"{{video_title}}", html.EscapeString(file.Name),
 		"{{download_source}}", html.EscapeString(mediaSource),
 		"{{video_attributes}}", watchVideoAttributes(videoSource, playbackSource),
+		"{{watch_source}}", html.EscapeString(mediaSource+"/watch-progress"),
+		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
 		"{{torrent_page}}", html.EscapeString(detail),
 	).Replace(watchHTML)
 
@@ -109,7 +122,7 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 
 func watchVideoAttributes(videoSource, playbackSource string) string {
 	if playbackSource == "" {
-		return "src=\"" + html.EscapeString(videoSource) + "\""
+		return "data-media=\"" + html.EscapeString(videoSource) + "\""
 	}
 
 	return "data-playback=\"" + html.EscapeString(playbackSource) + "\""

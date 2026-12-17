@@ -26,7 +26,10 @@ type Container struct {
 }
 
 func Build(ctx context.Context, config settings.Settings) (*Container, error) {
-	torrentSupplier, err := torrentsupplier.NewSupplier(torrent.NewDefaultClientConfig(), config.DataDir)
+	torrentConfig := torrent.NewDefaultClientConfig()
+	torrentConfig.Seed = true
+
+	torrentSupplier, err := torrentsupplier.NewSupplier(torrentConfig, config.DataDir)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create torrent supplier")
 	}

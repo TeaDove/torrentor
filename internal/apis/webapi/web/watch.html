@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <base href="{{base_href}}">
   <title>{{video_title}} · Torrentor</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/torrentor.css">
   <script type="module" src="assets/watch.js"></script>
 </head>
@@ -13,7 +14,8 @@
   <main class="shell main watch-page">
     <a class="back-link" href="{{torrent_page}}">← Torrent details</a>
     <h1>{{video_title}}</h1>
-    <video {{video_attributes}} controls autoplay playsinline></video>
+    <video {{video_attributes}} data-watch-source="{{watch_source}}" data-watch-clock="{{watch_clock}}"
+      controls autoplay playsinline></video>
     <p id="watch-status" class="feedback" role="status" hidden></p>
     <div id="playback-tracks" class="playback-tracks" hidden>
       <div id="audio-control">

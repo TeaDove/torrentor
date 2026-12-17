@@ -293,7 +293,9 @@ h2 {
   margin: 0;
 }
 
-.torrent-table {
+.torrent-table,
+.file-table,
+.history-table {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
@@ -306,22 +308,21 @@ h2 {
 .torrent-table col:nth-child(3) { width: 15%; }
 .torrent-table col:nth-child(4) { width: 24%; }
 
-.torrent-table th,
-.torrent-table td {
+:is(.torrent-table, .file-table, .history-table) :is(th, td) {
   padding: clamp(0.35rem, 1.4vw, 0.875rem);
   border-block-end: 1px solid var(--border);
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
 
-.torrent-table th {
+:is(.torrent-table, .file-table, .history-table) th {
   color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 650;
   text-align: start;
 }
 
-.torrent-table tr:last-child td { border-block-end: 0; }
+:is(.torrent-table, .file-table, .history-table) tr:last-child td { border-block-end: 0; }
 
 .torrent-percent {
   display: block;
@@ -330,14 +331,41 @@ h2 {
   font-size: 0.75rem;
 }
 
-.file-tree,
-.file-tree ul {
-  padding: 0;
-  margin: 0;
-  list-style: none;
+.site-nav { display: flex; }
+
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
-.file-description { min-width: 0; }
+.file-table { min-width: 36rem; }
+.file-table col:nth-child(1) { width: 29%; }
+.file-table col:nth-child(2) { width: 16%; }
+.file-table col:nth-child(3) { width: 12%; }
+.file-table col:nth-child(4) { width: 20%; }
+.file-table col:nth-child(5) { width: 23%; }
+.history-table col:first-child { width: 46%; }
+.history-table col:nth-child(2) { width: 25%; }
+.history-table col:nth-child(3) { width: 29%; }
+
+.sort-heading {
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sort-icon::after {
+  content: "↕";
+  margin-inline-start: 0.3em;
+}
+
+[aria-sort="ascending"] .sort-icon::after { content: "↑"; }
+[aria-sort="descending"] .sort-icon::after { content: "↓"; }
 
 .torrent-label,
 .file-name {
@@ -461,37 +489,6 @@ dd {
 
 .files-panel h2 { margin-block-end: 0.5rem; }
 
-.file-tree ul {
-  padding-inline-start: 0.75rem;
-  border-inline-start: 1px solid var(--border);
-}
-
-.file-tree ul ul ul ul {
-  padding-inline-start: 0;
-  border-inline-start: 0;
-}
-
-.folder-name,
-.file-row {
-  padding-block: 0.65rem;
-  border-block-start: 1px solid var(--border);
-}
-
-.folder-name {
-  min-height: 2.75rem;
-  font-weight: 680;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.file-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.625rem 1rem;
-}
-
 .file-actions {
   display: flex;
   flex-wrap: wrap;
@@ -559,7 +556,7 @@ dialog::backdrop { background: #0c1713a0; }
 .watch-page .button { margin-block-start: 0.75rem; }
 
 @media (max-width: 35.99rem) {
-  .torrent-table { font-size: 0.8125rem; }
+  :is(.torrent-table, .file-table, .history-table) { font-size: 0.8125rem; }
 
   .torrent-table .badge { padding-inline: 0.3rem; }
 }

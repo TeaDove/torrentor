@@ -1,4 +1,5 @@
 import { appURL, goToLogin } from "./paths.js";
+import { trackWatchProgress } from "./watchhistory.js";
 
 const video = document.querySelector("video");
 const feedback = document.getElementById("watch-status");
@@ -7,6 +8,7 @@ const controls = document.getElementById("playback-tracks");
 const audioSelect = document.getElementById("watch-audio");
 const subtitleSelect = document.getElementById("watch-subtitles");
 const source = video.dataset.playback ? appURL(video.dataset.playback) : "";
+const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request);
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames([navigator.language], { type: "language" })
   : null;
@@ -176,7 +178,7 @@ async function prepare(forceRetry = false) {
 
     if (playback.state !== "ready") throw new Error("Could not prepare this video.");
 
-    const Hls = await loadHLS();
+    const [Hls] = await Promise.all([loadHLS(), watchHistory]);
     const manifest = new URL(source + "/media/master.m3u8", document.baseURI).href;
     showPlayer(playback.media, playback.preferences);
 
@@ -218,3 +220,4 @@ retry.addEventListener("click", () => void prepare(true));
 video.addEventListener("error", () => playbackError("Could not load the video."));
 
 if (source) void prepare();
+else void watchHistory.then(() => { video.src = appURL(video.dataset.media); });

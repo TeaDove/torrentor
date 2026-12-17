@@ -48,6 +48,39 @@ func (r *Presentation) setTorrentPaused(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+func (r *Presentation) setAllSeedingPaused(c fiber.Ctx) error {
+	request, err := parseJSON[pauseRequest](c, r.validator)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	err = r.torrentorService.SetAllSeedingPaused(c.Context(), *request.Paused)
+	if err != nil {
+		return errors.Wrap(err, "set seeding pause")
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (r *Presentation) setTorrentSeedingPaused(c fiber.Ctx) error {
+	infoHash, err := getInfoHashParams(c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	request, err := parseJSON[pauseRequest](c, r.validator)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	err = r.torrentorService.SetTorrentSeedingPaused(c.Context(), infoHash, *request.Paused)
+	if err != nil {
+		return downloadControlError(err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func (r *Presentation) setFilePriority(c fiber.Ctx) error {
 	infoHash, err := getInfoHashParams(c)
 	if err != nil {

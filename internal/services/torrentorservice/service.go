@@ -25,6 +25,7 @@ type Service struct {
 	hashToTorrent   map[metainfo.Hash]*activeDownload
 	hashToTorrentMu sync.RWMutex
 	controls        downloadControls
+	traffic         transferSample
 	torrentOpsMu    sync.Mutex
 	torrentOps      map[metainfo.Hash]chan struct{}
 	pendingOps      sync.WaitGroup
@@ -98,6 +99,10 @@ func NewService(
 
 		return nil, errors.Wrap(err, "failed to schedule job")
 	}
+
+	counters := torrentSupplier.Stats()
+	r.traffic = sampleTraffic(transferSample{}, time.Now(),
+		counters.BytesReadUsefulData.Int64(), counters.BytesWrittenData.Int64())
 
 	r.monitors.Go(func() { r.monitorProgress(monitorContext) })
 

@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Torrentor</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/torrentor.css">
   <link rel="stylesheet" href="assets/auth.css">
   <script type="module" src="assets/torrentor.js"></script>
@@ -18,6 +19,9 @@
         <span class="brand-mark" aria-hidden="true"></span>
         Torrentor
       </a>
+      <nav class="site-nav" aria-label="Library">
+        <a id="history-link" class="button secondary" href="history">Watch history</a>
+      </nav>
       <div id="account-tools" hidden></div>
     </div>
   </header>
@@ -26,7 +30,10 @@
     <section id="home" hidden>
       <div class="page-heading">
         <h1>Torrents</h1>
-        <button id="pause-all" type="button" class="button secondary" disabled>Pause all</button>
+        <div class="detail-actions">
+          <button id="pause-all" type="button" class="button secondary" disabled>Pause downloads</button>
+          <button id="pause-all-seeding" type="button" class="button secondary" disabled>Pause seeding</button>
+        </div>
       </div>
       <p id="pause-all-status" class="feedback" role="status" hidden></p>
       <div class="dashboard">
@@ -52,10 +59,10 @@
               <colgroup><col><col><col><col></colgroup>
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">Created</th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="name">Name</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="status">Status</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="size">Size</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="created">Created</button></th>
                 </tr>
               </thead>
               <tbody id="torrents"></tbody>
@@ -70,6 +77,10 @@
             <div><dt>Torrents</dt><dd id="stat-torrents"></dd></div>
             <div><dt>Files</dt><dd id="stat-files"></dd></div>
             <div><dt>Total size</dt><dd id="stat-size"></dd></div>
+            <div><dt>Downloading</dt><dd id="stat-downloading"></dd></div>
+            <div><dt>Seeding</dt><dd id="stat-seeding"></dd></div>
+            <div><dt>Download speed</dt><dd id="stat-download-speed"></dd></div>
+            <div><dt>Upload speed</dt><dd id="stat-upload-speed"></dd></div>
           </dl>
           <p id="stat-started" class="stats-started" hidden></p>
         </aside>
@@ -83,7 +94,8 @@
         <div id="detail-actions" class="detail-actions" hidden>
           <a id="download-torrent" class="button primary" aria-disabled="true"
             title="Available when the torrent finishes downloading" download>Download ZIP</a>
-          <button id="pause-torrent" type="button" class="button secondary">Pause torrent</button>
+          <button id="pause-torrent" type="button" class="button secondary">Pause download</button>
+          <button id="pause-torrent-seeding" type="button" class="button secondary">Pause seeding</button>
           <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
         </div>
       </div>
@@ -94,8 +106,40 @@
         <section class="panel files-panel" aria-labelledby="files-heading">
           <h2 id="files-heading">Files</h2>
           <p id="files-empty" class="feedback" hidden>No files found.</p>
-          <ul id="files" class="file-tree"></ul>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Torrent files" id="file-table-region">
+            <table class="file-table" aria-labelledby="files-heading">
+              <colgroup><col><col><col><col><col></colgroup>
+              <thead>
+                <tr>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="name">Name</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="status">Status</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="size">Size</button></th>
+                  <th scope="col"><button class="sort-heading" type="button" data-sort="progress">Progress</button></th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="files"></tbody>
+            </table>
+          </div>
         </section>
+      </div>
+    </section>
+    <section id="history" hidden>
+      <a class="back-link" href="./">← All torrents</a>
+      <div class="page-heading"><h1 id="history-heading">Watch history</h1></div>
+      <div class="panel">
+        <p id="history-status" class="list-feedback feedback" role="status">Loading watch history…</p>
+        <table class="history-table" aria-labelledby="history-heading" hidden>
+          <colgroup><col><col><col></colgroup>
+          <thead>
+            <tr>
+              <th scope="col"><button class="sort-heading" type="button" data-sort="name">Video</button></th>
+              <th scope="col"><button class="sort-heading" type="button" data-sort="status">Status</button></th>
+              <th scope="col"><button class="sort-heading" type="button" data-sort="date">Last watched</button></th>
+            </tr>
+          </thead>
+          <tbody id="history-entries"></tbody>
+        </table>
       </div>
     </section>
     <noscript>Enable JavaScript to use Torrentor.</noscript>

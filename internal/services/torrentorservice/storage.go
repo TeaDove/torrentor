@@ -184,3 +184,28 @@ func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
 
 	return nil
 }
+
+func (r *Service) WatchableFiles() map[string]map[string]bool {
+	r.hashToTorrentMu.RLock()
+	defer r.hashToTorrentMu.RUnlock()
+
+	files := make(map[string]map[string]bool, len(r.hashToTorrent))
+
+	for hash, download := range r.hashToTorrent {
+		if download.removing {
+			continue
+		}
+
+		watchable := make(map[string]bool)
+
+		for pathHash, file := range download.entity.FileHashMap {
+			if file.Completed && file.IsVideo() {
+				watchable[pathHash] = true
+			}
+		}
+
+		files[hash.String()] = watchable
+	}
+
+	return files
+}

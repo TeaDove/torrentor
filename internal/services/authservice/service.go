@@ -36,6 +36,19 @@ CREATE TABLE IF NOT EXISTS playback_choices (
     PRIMARY KEY (nickname_key, torrent_hash, path_hash)
 );
 CREATE INDEX IF NOT EXISTS playback_choices_recent ON playback_choices (nickname_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS watch_history (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    title TEXT NOT NULL,
+    position REAL NOT NULL,
+    duration REAL NOT NULL,
+    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+    observed_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash)
+);
+CREATE INDEX IF NOT EXISTS watch_history_recent ON watch_history (nickname_key, updated_at DESC);
 `
 
 type Service struct {

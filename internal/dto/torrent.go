@@ -23,6 +23,8 @@ type TorrentEntity struct {
 	InfoHash       metainfo.Hash    `json:"infoHash"`
 	Completed      bool             `json:"completed"`
 	Paused         bool             `json:"paused"`
+	SeedingPaused  bool             `json:"seedingPaused"`
+	UploadPaused   bool             `json:"uploadPaused"`
 	DownloadPaused bool             `json:"downloadPaused"`
 	Progress       DownloadProgress `json:"progress"`
 
