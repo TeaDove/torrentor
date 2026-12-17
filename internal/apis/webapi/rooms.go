@@ -75,7 +75,36 @@ func (r *Presentation) createRoom(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
+	err = r.confirmRoomSource(c, room)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
 	return c.JSON(fiber.Map{"path": room.path()})
+}
+
+func (r *Presentation) confirmRoomSource(c fiber.Ctx, room *watchRoom) error {
+	_, err := r.authService.SessionProfile(c.Context(), c.Cookies(r.sessionCookieName()))
+	if errors.Is(err, authservice.ErrInvalidSession) {
+		r.rooms.end(room)
+
+		return fiber.ErrUnauthorized
+	}
+
+	if err != nil {
+		r.rooms.end(room)
+
+		return authenticationFailure(c, err)
+	}
+
+	_, err = r.findRoomVideo(room.video)
+	if err != nil {
+		r.rooms.end(room)
+
+		return errors.WithStack(err)
+	}
+
+	return nil
 }
 
 func (r *Presentation) roomPage(c fiber.Ctx) error {
@@ -141,7 +170,7 @@ func (r *Presentation) getRoomAccess(c fiber.Ctx, room *watchRoom) (roomAccess, 
 		return access, nil
 	}
 
-	_, err := r.authService.SessionProfile(c.Context(), token)
+	profile, err := r.authService.SessionProfile(c.Context(), token)
 	if errors.Is(err, authservice.ErrInvalidSession) {
 		return access, nil
 	}
@@ -149,6 +178,8 @@ func (r *Presentation) getRoomAccess(c fiber.Ctx, room *watchRoom) (roomAccess, 
 	if err != nil {
 		return roomAccess{}, errors.WithStack(err)
 	}
+
+	fiber.Locals(c, sessionProfileKey{}, profile)
 
 	access.signedIn = true
 	access.host = r.roomOwner(c) == room.owner
@@ -224,6 +255,15 @@ func (r *Presentation) endRoom(c fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (r *Presentation) endSessionRooms(c fiber.Ctx) {
+	if c.Cookies(r.sessionCookieName()) == "" {
+		return
+	}
+
+	owner := r.roomOwner(c)
+	r.rooms.endMatching(func(room *watchRoom) bool { return room.owner == owner })
 }
 
 func (r *Presentation) roomOwner(c fiber.Ctx) [sha256.Size]byte {

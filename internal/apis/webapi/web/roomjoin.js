@@ -4,7 +4,8 @@ const form = document.getElementById("room-join");
 const nickname = document.getElementById("guest-nickname");
 const button = form.querySelector("button");
 const status = document.getElementById("room-join-status");
-const invitation = new URLSearchParams(location.hash.slice(1)).get("invite");
+const currentInvitation = () => new URLSearchParams(location.hash.slice(1)).get("invite");
+let joining = false;
 
 function showError(message) {
   status.textContent = message;
@@ -12,14 +13,26 @@ function showError(message) {
   status.classList.add("error");
 }
 
-if (!invitation) {
-  button.disabled = true;
-  showError("Open the invite link from the host to join this room.");
+function refreshInvitation() {
+  if (joining) return;
+
+  const invitation = currentInvitation();
+  button.disabled = !invitation;
+  if (invitation) status.hidden = true;
+  else showError("Open the invite link from the host to join this room.");
 }
+
+window.addEventListener("hashchange", refreshInvitation);
+refreshInvitation();
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const invitation = currentInvitation();
+  if (joining || !invitation) return;
+
+  joining = true;
   button.disabled = true;
+  status.hidden = true;
 
   try {
     const response = await fetch(appURL(form.dataset.join), {
@@ -33,7 +46,8 @@ form.addEventListener("submit", async (event) => {
 
     location.replace(location.pathname);
   } catch (error) {
-    showError(error.message);
-    button.disabled = false;
+    joining = false;
+    refreshInvitation();
+    if (invitation === currentInvitation()) showError(error.message);
   }
 });

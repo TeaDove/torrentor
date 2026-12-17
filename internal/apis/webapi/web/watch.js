@@ -245,6 +245,7 @@ function previewSubtitleSize() {
 
 function saveSubtitleSize() {
   const size = previewSubtitleSize();
+  if (guest) return;
   pendingStyleSave = pendingStyleSave
     .then(() => request(appURL("api/settings/subtitles"), {
       method: "PUT",

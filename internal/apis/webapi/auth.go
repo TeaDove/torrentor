@@ -50,6 +50,7 @@ func (r *Presentation) login(c fiber.Ctx) error {
 		return authenticationFailure(c, err)
 	}
 
+	r.endSessionRooms(c)
 	r.setSessionCookie(c, session.Token, session.ExpiresAt, int(time.Until(session.ExpiresAt).Seconds()))
 
 	return c.JSON(session.Profile)
@@ -63,6 +64,7 @@ func (r *Presentation) logout(c fiber.Ctx) error {
 		return authenticationFailure(c, err)
 	}
 
+	r.endSessionRooms(c)
 	r.setSessionCookie(c, "", time.Unix(1, 0), expiredCookieMaxAge)
 
 	return c.SendStatus(fiber.StatusNoContent)

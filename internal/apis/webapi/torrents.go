@@ -162,6 +162,8 @@ func (r *Presentation) deleteTorrent(c fiber.Ctx) error {
 		return errors.Wrap(err, "delete torrent")
 	}
 
+	r.rooms.endMatching(func(room *watchRoom) bool { return room.video.hash == infoHash })
+
 	if !ok {
 		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
