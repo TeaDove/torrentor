@@ -21,6 +21,7 @@ type Presentation struct {
 	secureCookies    bool
 	basePath         string
 	validator        *validator.Validate
+	rooms            roomStore
 }
 
 func NewPresentation(
@@ -35,6 +36,7 @@ func NewPresentation(
 		secureCookies:    secureCookies,
 		basePath:         basePath,
 		validator:        validator.New(validator.WithRequiredStructEnabled()),
+		rooms:            roomStore{rooms: make(map[string]*watchRoom)},
 	}
 }
 
@@ -50,6 +52,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 
 	site := app.Group(r.basePath)
 	r.registerWebRoutes(site)
+	r.registerRoomRoutes(ctx, site)
 
 	api := site.Group("/api", r.requireMutationOrigin)
 	api.Post("/login", r.login)

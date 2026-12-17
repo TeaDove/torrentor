@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/anacrolix/torrent/metainfo"
+
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 
@@ -85,12 +87,16 @@ func (r *Presentation) findTorrentFile(c fiber.Ctx) (*dto.FileEntity, error) {
 		return nil, errors.WithStack(err)
 	}
 
+	return r.findFile(infoHash, c.Params("pathHash"))
+}
+
+func (r *Presentation) findFile(infoHash metainfo.Hash, pathHash string) (*dto.FileEntity, error) {
 	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
 	if !ok {
 		return nil, fiber.NewError(fiber.StatusNotFound, torrentNotFoundMessage)
 	}
 
-	file, ok := torrent.FileHashMap[c.Params("pathHash")]
+	file, ok := torrent.FileHashMap[pathHash]
 	if !ok {
 		return nil, fiber.NewError(fiber.StatusNotFound, "file not found")
 	}

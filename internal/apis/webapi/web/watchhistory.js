@@ -1,6 +1,6 @@
 const checkpointInterval = 5000;
 
-export async function trackWatchProgress(video, endpoint, request) {
+export async function trackWatchProgress(video, endpoint, request, restore) {
   let resumeAt = 0;
   let observedAt = 0;
 
@@ -19,7 +19,7 @@ export async function trackWatchProgress(video, endpoint, request) {
   let lastCheckpoint = "";
 
   video.addEventListener("loadedmetadata", () => {
-    if (Number.isFinite(video.duration) && resumeAt > 0 && resumeAt + 1 < video.duration) {
+    if (restore && Number.isFinite(video.duration) && resumeAt > 0 && resumeAt + 1 < video.duration) {
       video.currentTime = resumeAt;
     }
   });

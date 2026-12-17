@@ -3,6 +3,8 @@ package webapi
 import (
 	"path/filepath"
 
+	"github.com/anacrolix/torrent/metainfo"
+
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 
@@ -122,12 +124,16 @@ func (r *Presentation) playbackAsset(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	path, ok := r.torrentorService.PlaybackAsset(hash, c.Params("pathHash"), c.Params("asset"))
+	return r.sendPlaybackAsset(c, hash, c.Params("pathHash"))
+}
+
+func (r *Presentation) sendPlaybackAsset(c fiber.Ctx, hash metainfo.Hash, pathHash string) error {
+	path, ok := r.torrentorService.PlaybackAsset(hash, pathHash, c.Params("asset"))
 	if !ok {
 		return fiber.ErrNotFound
 	}
 
-	err = c.SendFile(path, fiber.SendFile{ByteRange: true})
+	err := c.SendFile(path, fiber.SendFile{ByteRange: true})
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -150,6 +156,10 @@ func (r *Presentation) playbackSubtitle(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
+	return r.sendPlaybackSubtitle(c, file)
+}
+
+func (r *Presentation) sendPlaybackSubtitle(c fiber.Ctx, file *dto.FileEntity) error {
 	content, err := r.torrentorService.PlaybackSidecar(c.Context(), file, c.Params("subtitleHash"))
 	if err != nil {
 		return playbackError(err)

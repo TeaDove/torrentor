@@ -1,0 +1,209 @@
+package webapi
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"math"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/gofiber/fiber/v3"
+)
+
+const (
+	roomLifetime        = 8 * time.Hour
+	roomLimit           = 64
+	roomConnectionLimit = 32
+	roomMaxPosition     = 7 * 24 * 60 * 60
+)
+
+type roomStore struct {
+	mu    sync.Mutex
+	rooms map[string]*watchRoom
+}
+
+type roomVideo struct {
+	hash     metainfo.Hash
+	pathHash string
+}
+
+type watchRoom struct {
+	id         string
+	invitation string
+	guestKey   string
+	owner      [sha256.Size]byte
+	video      roomVideo
+	expires    time.Time
+
+	mu          sync.Mutex
+	changed     chan struct{}
+	state       roomPlayback
+	updated     time.Time
+	closed      bool
+	viewers     map[string]int
+	connections int
+}
+
+type roomPlayback struct {
+	Position float64 `json:"position"`
+	Playing  bool    `json:"playing"`
+	Rate     float64 `json:"rate"`
+	Revision uint64  `json:"revision"`
+}
+
+type roomSnapshot struct {
+	roomPlayback
+	Viewers []string `json:"viewers"`
+}
+
+func (s *roomStore) create(owner [sha256.Size]byte, video roomVideo, position float64) (*watchRoom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+
+	for id, room := range s.rooms {
+		if !room.expires.After(now) {
+			delete(s.rooms, id)
+			continue
+		}
+
+		if room.owner == owner && room.video == video {
+			return room, nil
+		}
+	}
+
+	if len(s.rooms) >= roomLimit {
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "too many watch rooms")
+	}
+
+	room := &watchRoom{
+		id:         rand.Text(),
+		invitation: rand.Text(),
+		guestKey:   rand.Text(),
+		owner:      owner,
+		video:      video,
+		expires:    now.Add(roomLifetime),
+		changed:    make(chan struct{}),
+		state:      roomPlayback{Position: position, Rate: 1},
+		updated:    now,
+		viewers:    make(map[string]int),
+	}
+	s.rooms[room.id] = room
+
+	return room, nil
+}
+
+func (s *roomStore) get(id string) *watchRoom {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	room := s.rooms[id]
+	if room == nil || !room.expires.After(time.Now()) {
+		return nil
+	}
+
+	return room
+}
+
+func (s *roomStore) end(room *watchRoom) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.rooms, room.id)
+
+	room.mu.Lock()
+	defer room.mu.Unlock()
+
+	room.closed = true
+	room.notify()
+}
+
+func (r *watchRoom) notify() {
+	close(r.changed)
+	r.changed = make(chan struct{})
+}
+
+func (r *watchRoom) snapshot() (roomSnapshot, <-chan struct{}, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	state := r.state
+	if state.Playing {
+		state.Position += time.Since(r.updated).Seconds() * state.Rate
+	}
+
+	viewers := make([]string, 0, len(r.viewers))
+	for name := range r.viewers {
+		viewers = append(viewers, name)
+	}
+
+	slices.Sort(viewers)
+
+	return roomSnapshot{roomPlayback: state, Viewers: viewers}, r.changed, !r.closed && time.Now().Before(r.expires)
+}
+
+func (r *watchRoom) update(next roomPlayback) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.closed || !time.Now().Before(r.expires) {
+		return fiber.ErrNotFound
+	}
+
+	if next.Revision <= r.state.Revision {
+		return nil
+	}
+
+	if next.Revision != r.state.Revision+1 {
+		return fiber.ErrConflict
+	}
+
+	r.state = next
+	r.updated = time.Now()
+	r.notify()
+
+	return nil
+}
+
+func (r *watchRoom) connect(viewer string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.closed || r.connections >= roomConnectionLimit {
+		return false
+	}
+
+	r.connections++
+
+	if viewer != "" {
+		r.viewers[viewer]++
+		r.notify()
+	}
+
+	return true
+}
+
+func (r *watchRoom) disconnect(viewer string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.connections--
+
+	if viewer == "" {
+		return
+	}
+
+	r.viewers[viewer]--
+	if r.viewers[viewer] == 0 {
+		delete(r.viewers, viewer)
+	}
+
+	r.notify()
+}
+
+func validRoomPosition(position float64) bool {
+	return !math.IsNaN(position) && position >= 0 && position <= roomMaxPosition
+}

@@ -9,6 +9,8 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/teadove/torrentor/internal/dto"
 )
 
 //go:embed web/index.html
@@ -25,6 +27,15 @@ var watchHTML string
 
 //go:embed web/watch.js
 var watchScript string
+
+//go:embed web/roomjoin.html
+var roomJoinHTML string
+
+//go:embed web/roomjoin.js
+var roomJoinScript string
+
+//go:embed web/watchroom.js
+var watchRoomScript string
 
 //go:embed web/watchhistory.js
 var watchHistoryScript string
@@ -74,6 +85,8 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/roomjoin.js", serveWebScript(roomJoinScript))
+	site.Get("/assets/watchroom.js", serveWebScript(watchRoomScript))
 	site.Get("/assets/watchhistory.js", serveWebScript(watchHistoryScript))
 	site.Get("/assets/favicon.png", serveWebAsset("image/png", favicon))
 	site.Get("/assets/hls.min.js", serveWebScript(hlsScript))
@@ -94,6 +107,15 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
+	err = validateWatchFile(file)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return r.sendWatchVideo(c, file, roomAccess{signedIn: true})
+}
+
+func validateWatchFile(file *dto.FileEntity) error {
 	if !file.IsVideo() {
 		return fiber.NewError(fiber.StatusNotFound, "video not found")
 	}
@@ -102,22 +124,35 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusConflict, "video download is not complete")
 	}
 
-	detail := "torrents/" + file.Torrent.InfoHash.String()
-	mediaSource := "api/" + detail + "/files/" + file.PathHash
-	videoSource, playbackSource := mediaSource, ""
+	return nil
+}
 
-	if file.IsMatroskaVideo() {
-		videoSource, playbackSource = "", mediaSource+"/playback"
+func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, access roomAccess) error {
+	detail := "torrents/" + file.Torrent.InfoHash.String()
+	media := "api/" + detail + "/files/" + file.PathHash
+	progress, hash, pathHash := media+"/watch-progress", file.Torrent.InfoHash.String(), file.PathHash
+	linksHidden, header, accountScriptTag := "", headerHTML, "<script type=\"module\" src=\"assets/account.js\"></script>"
+
+	if !access.signedIn {
+		media = access.room.path() + "/file"
+		progress, hash, pathHash, detail = "", "", "", ""
+		linksHidden, accountScriptTag = "hidden", ""
+		header = "<header class=\"site-header\"><div class=\"shell site-toolbar\"><strong>Torrentor</strong></div></header>"
 	}
 
 	document := r.renderHTML(
 		watchHTML,
 		"{{video_title}}", html.EscapeString(file.Name),
-		"{{download_source}}", html.EscapeString(mediaSource),
-		"{{video_attributes}}", watchVideoAttributes(videoSource, playbackSource),
-		"{{watch_source}}", html.EscapeString(mediaSource+"/watch-progress"),
+		"{{download_source}}", html.EscapeString(media),
+		"{{video_attributes}}", watchVideoAttributes(file, media, access),
+		"{{watch_source}}", html.EscapeString(progress),
 		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
 		"{{torrent_page}}", html.EscapeString(detail),
+		"{{torrent_hash}}", html.EscapeString(hash),
+		"{{file_hash}}", html.EscapeString(pathHash),
+		"{{account_links_hidden}}", linksHidden,
+		"{{watch_header}}", header,
+		"{{account_script}}", accountScriptTag,
 	)
 
 	return sendHTML(c, document)
@@ -129,12 +164,28 @@ func (r *Presentation) renderHTML(document string, values ...string) string {
 	return strings.NewReplacer(values...).Replace(document)
 }
 
-func watchVideoAttributes(videoSource, playbackSource string) string {
-	if playbackSource == "" {
-		return "data-media=\"" + html.EscapeString(videoSource) + "\""
+func watchVideoAttributes(file *dto.FileEntity, media string, access roomAccess) string {
+	name, source := "media", media
+
+	if file.IsMatroskaVideo() {
+		name, source = "playback", media+"/playback"
+
+		if !access.signedIn {
+			source = access.room.path() + "/playback"
+		}
 	}
 
-	return "data-playback=\"" + html.EscapeString(playbackSource) + "\""
+	attributes := "data-" + name + "=\"" + html.EscapeString(source) + "\""
+	if access.room == nil {
+		return attributes + " autoplay"
+	}
+
+	attributes += " data-room=\"" + html.EscapeString(access.room.path()) + "\""
+	if access.host {
+		attributes += " data-invitation=\"" + html.EscapeString(access.room.invitation) + "\""
+	}
+
+	return attributes
 }
 
 func sendHTML(c fiber.Ctx, document string) error {

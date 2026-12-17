@@ -1,4 +1,5 @@
 import { appURL, goToLogin } from "./paths.js";
+import { setupWatchTogether } from "./watchroom.js";
 import { trackWatchProgress } from "./watchhistory.js";
 
 const video = document.querySelector("video");
@@ -19,7 +20,10 @@ const subtitleDelayInput = document.getElementById("watch-subtitle-delay");
 const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const originalCueTimes = new WeakMap();
 const source = video.dataset.playback ? appURL(video.dataset.playback) : "";
-const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request);
+const guest = !video.dataset.watchSource;
+const watchHistory = guest ? Promise.resolve()
+  : trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
+setupWatchTogether(video);
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames([navigator.language], { type: "language" })
   : null;
@@ -42,7 +46,7 @@ function status(message, error = false) {
 async function request(path, options) {
   const response = await fetch(path, options);
 
-  if (response.status === 401) {
+  if (response.status === 401 && !guest) {
     goToLogin();
     throw new Error("Sign in to continue.");
   }
@@ -179,7 +183,7 @@ function previewSubtitleDelay() {
 
 function saveSubtitleDelay() {
   const choice = previewSubtitleDelay();
-  if (!choice) return;
+  if (!choice || guest) return;
 
   pendingDelaySave = pendingDelaySave
     .then(() => request(source + "/subtitle-delay", {
@@ -299,7 +303,7 @@ function startNativeHLS(manifest, tracks) {
 
 function playbackError(message) {
   status(message, true);
-  retry.hidden = !source;
+  retry.hidden = !source || guest;
 }
 
 async function prepare(forceRetry = false) {
@@ -310,7 +314,7 @@ async function prepare(forceRetry = false) {
   status("Preparing video and tracks…");
 
   try {
-    let response = await request(source + (forceRetry ? "?retry=true" : ""), { method: "PUT" });
+    let response = await request(source + (forceRetry ? "?retry=true" : ""), { method: guest ? "GET" : "PUT" });
     let playback = await response.json();
 
     while (playback.state === "queued" || playback.state === "preparing") {
@@ -341,6 +345,8 @@ async function prepare(forceRetry = false) {
 }
 
 function saveChoice() {
+  if (guest) return;
+
   const choice = { audio: audioSelect.value, subtitle: subtitleSelect.value };
 
   pendingSave = pendingSave
