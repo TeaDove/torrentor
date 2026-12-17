@@ -410,7 +410,8 @@ function fileStatus(file, torrent) {
 function fileWatchBadge(history) {
   const started = Boolean(history);
   const completed = Boolean(history?.completed);
-  const label = completed ? "Watched" : started ? "Watched till " + watchPosition(history.position) : "Unwatched";
+  const watched = started ? Math.min(99, Math.round(100 * history.position / history.duration)) : 0;
+  const label = completed ? "Watched" : started ? "Watched " + watched + "%" : "Unwatched";
   const badge = node("span", label, "badge watch-badge");
   badge.dataset.watchState = completed ? "complete" : started ? "partial" : "unwatched";
   return badge;
