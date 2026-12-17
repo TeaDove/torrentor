@@ -3,3 +3,7 @@
 bootstrap
 data
 frontend/
+.env
+.env.*
+.env_*
+*.env

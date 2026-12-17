@@ -1,12 +1,16 @@
 services:
   torrentor:
     build: .
+    environment:
+      TORRENTOR_ADMIN_PASSWORD: ${TORRENTOR_ADMIN_PASSWORD:?Set TORRENTOR_ADMIN_PASSWORD}
+      TORRENTOR_SECURE_COOKIES: ${TORRENTOR_SECURE_COOKIES:-true}
+      TORRENTOR_BASE_PATH: ${TORRENTOR_BASE_PATH:-}
     ports:
       - "127.0.0.1:${TORRENTOR_HTTP_PORT:-8080}:8080"
     volumes:
       - torrentor-data:/data
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/stats"]
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 10s

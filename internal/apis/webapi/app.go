@@ -8,21 +8,32 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/cors"
 	recovery "github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/teadove/teasutils/fiberutils"
 
+	"github.com/teadove/torrentor/internal/services/authservice"
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 )
 
 type Presentation struct {
 	torrentorService *torrentorservice.Service
+	authService      *authservice.Service
+	secureCookies    bool
+	basePath         string
 	validator        *validator.Validate
 }
 
-func NewPresentation(torrentorService *torrentorservice.Service) *Presentation {
+func NewPresentation(
+	torrentorService *torrentorservice.Service,
+	authService *authservice.Service,
+	secureCookies bool,
+	basePath string,
+) *Presentation {
 	return &Presentation{
 		torrentorService: torrentorService,
+		authService:      authService,
+		secureCookies:    secureCookies,
+		basePath:         basePath,
 		validator:        validator.New(validator.WithRequiredStructEnabled()),
 	}
 }
@@ -35,11 +46,18 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	app.Use(recovery.New(recovery.Config{EnableStackTrace: true}))
 	app.Use(fiberutils.MiddlewareLogger(ctx))
 	app.Use(fiberutils.MiddlewareCtxTimeout(time.Minute))
-	app.Use(cors.New(cors.ConfigDefault))
+	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 
-	registerWebRoutes(app)
+	site := app.Group(r.basePath)
+	r.registerWebRoutes(site)
 
-	api := app.Group("/api")
+	api := site.Group("/api", r.requireMutationOrigin)
+	api.Post("/login", r.login)
+	api.Post("/logout", r.logout)
+	api.Use(r.requireSession)
+	api.Get("/session", r.sessionProfile)
+	api.Put("/settings", r.updatePreferences)
+
 	api.Get("/torrents", r.listTorrents)
 	api.Get("/stats", r.statsTorrents)
 

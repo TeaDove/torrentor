@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/teadove/torrentor/internal/apis/webapi"
 )
 
 func TestWebRoutes(t *testing.T) {
@@ -70,8 +68,10 @@ func TestWebRoutes(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			app := webapi.NewPresentation(nil).BuildApp(t.Context())
+			app := newAuthApp(t, t.TempDir(), fixturePassword, false, "")
+			cookie := signIn(t, app, "", "Viewer", fixturePassword)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testCase.path, nil)
+			request.AddCookie(cookie)
 			response, err := app.Test(request)
 			require.NoError(t, err)
 

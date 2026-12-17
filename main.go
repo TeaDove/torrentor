@@ -9,6 +9,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 	"github.com/teadove/teasutils/serviceutils/loggerutils"
+	_ "modernc.org/sqlite"
 
 	"github.com/teadove/torrentor/internal/di"
 	"github.com/teadove/torrentor/internal/settings"

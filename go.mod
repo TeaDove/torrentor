@@ -16,6 +16,8 @@ require (
 	github.com/teadove/teasutils/serviceutils v1.0.2
 	github.com/teadove/teasutils/utils v1.0.1
 	github.com/u2takey/ffmpeg-go v0.5.0
+	golang.org/x/text v0.45.0
+	modernc.org/sqlite v1.38.2
 )
 
 require (
@@ -124,7 +126,6 @@ require (
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
@@ -132,6 +133,5 @@ require (
 	modernc.org/libc v1.66.8 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
-	modernc.org/sqlite v1.38.2 // indirect
 	zombiezen.com/go/sqlite v1.4.2 // indirect
 )

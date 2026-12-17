@@ -9,6 +9,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 
 	"github.com/teadove/torrentor/internal/apis/webapi"
+	"github.com/teadove/torrentor/internal/services/authservice"
 	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 	"github.com/teadove/torrentor/internal/settings"
@@ -21,6 +22,7 @@ type Container struct {
 	scheduler       gocron.Scheduler
 	torrentSupplier *torrentsupplier.Supplier
 	torrentService  *torrentorservice.Service
+	authService     *authservice.Service
 }
 
 func Build(ctx context.Context, config settings.Settings) (*Container, error) {
@@ -52,15 +54,25 @@ func Build(ctx context.Context, config settings.Settings) (*Container, error) {
 		return nil, errors.Wrap(errors.Join(err, scheduler.Shutdown(), torrentSupplier.Close()), "create torrent service")
 	}
 
+	authService, err := authservice.New(ctx, config.DataDir, config.AdminPassword)
+	if err != nil {
+		schedulerErr := scheduler.Shutdown()
+
+		torrentorService.Close()
+
+		return nil, errors.Wrap(errors.Join(err, schedulerErr, torrentSupplier.Close()), "create authentication service")
+	}
+
 	scheduler.Start()
 
-	webPresentation := webapi.NewPresentation(torrentorService)
+	webPresentation := webapi.NewPresentation(torrentorService, authService, config.SecureCookies, config.BasePath)
 
 	container := &Container{
 		WebPresentation: webPresentation,
 		scheduler:       scheduler,
 		torrentSupplier: torrentSupplier,
 		torrentService:  torrentorService,
+		authService:     authService,
 	}
 
 	return container, nil
@@ -71,5 +83,5 @@ func (r *Container) Close() error {
 
 	r.torrentService.Close()
 
-	return errors.Wrap(errors.Join(schedulerErr, r.torrentSupplier.Close()), "close torrentor")
+	return errors.Wrap(errors.Join(schedulerErr, r.torrentSupplier.Close(), r.authService.Close()), "close torrentor")
 }

@@ -1,0 +1,83 @@
+.login-shell {
+  display: grid;
+  min-height: min(65vh, 30rem);
+  place-items: center;
+  padding-block: 2rem;
+}
+
+.login-panel {
+  width: min(100%, 27rem);
+  padding: clamp(1.25rem, 5vw, 2rem);
+}
+
+.login-panel h1,
+.preferences-form h2 {
+  margin-block: 0 1rem;
+}
+
+.auth-form,
+.preferences-form,
+.auth-field {
+  display: grid;
+  gap: 1rem;
+}
+
+.auth-field {
+  gap: .375rem;
+}
+
+#account-tools,
+.preferences-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+#account-nickname {
+  min-width: 0;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#account-status {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+#preferences {
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+}
+
+#preferences::backdrop {
+  background: rgb(0 0 0 / .55);
+}
+
+.preferences-actions {
+  justify-content: flex-end;
+}
+
+.preferences-check {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+@media (max-width: 36rem) {
+  .site-toolbar:has(#account-tools:not([hidden])) {
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: .625rem;
+  }
+
+  #account-nickname {
+    flex: 1 1 3rem;
+  }
+}
