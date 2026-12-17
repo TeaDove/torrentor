@@ -32,6 +32,7 @@ function applyPreferences(nextProfile) {
   }
 
   document.getElementById("service-stats")?.toggleAttribute("hidden", !profile.showServiceStats);
+  document.getElementById("account-avatar").textContent = Array.from(profile.nickname)[0].toLocaleUpperCase();
   document.getElementById("account-nickname").textContent = profile.nickname;
   tools.hidden = false;
 }

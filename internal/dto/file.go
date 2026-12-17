@@ -56,10 +56,6 @@ func (r *FileEntity) LocationInUnpack() string {
 	return path.Join(r.Torrent.UnpackLocation(), r.PathHash)
 }
 
-func (r *FileEntity) LocationInUnpackAsStream(stream *Stream, suffix string) string {
-	return path.Join(r.Torrent.UnpackLocation(), r.PathHash, stream.StreamFile(suffix))
-}
-
 type FileWithContent struct {
 	*FileEntity
 	OSFile *os.File `json:"-"`

@@ -3,16 +3,43 @@ package webapi
 import (
 	_ "embed"
 	"html"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 )
 
 //go:embed web/index.html
 var indexHTML string
 
+//go:embed web/header.html
+var headerHTML string
+
 //go:embed web/login.html
 var loginHTML string
+
+//go:embed web/watch.html
+var watchHTML string
+
+//go:embed web/watch.js
+var watchScript string
+
+//go:embed web/watchhistory.js
+var watchHistoryScript string
+
+//go:embed web/favicon.png
+var favicon string
+
+//go:embed web/vendor/hls.min.js
+var hlsScript string
+
+//go:embed web/vendor/hls.LICENSE
+var hlsLicense string
+
+//go:embed web/vendor/hls.APACHE-2.0
+var apacheLicense string
 
 //go:embed web/torrentor.css
 var stylesheet string
@@ -35,7 +62,9 @@ var pathsScript string
 func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	index := r.serveHTML(indexHTML)
 	site.Get("/", r.requirePage, index)
+	site.Get("/history", r.requirePage, index)
 	site.Get("/torrents/:infoHash", r.requirePage, index)
+	site.Get("/torrents/:infoHash/watch/:pathHash", r.requirePage, r.watchVideo)
 	site.Get("/login", r.serveHTML(loginHTML))
 
 	site.Get("/assets/torrentor.css", serveWebAsset("text/css; charset=utf-8", stylesheet))
@@ -44,17 +73,75 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/login.js", serveWebScript(loginScript))
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
+	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/watchhistory.js", serveWebScript(watchHistoryScript))
+	site.Get("/assets/favicon.png", serveWebAsset("image/png", favicon))
+	site.Get("/assets/hls.min.js", serveWebScript(hlsScript))
+	site.Get("/assets/hls.LICENSE", serveWebAsset("text/plain; charset=utf-8", hlsLicense+"\n"+apacheLicense))
 }
 
 func (r *Presentation) serveHTML(document string) fiber.Handler {
-	document = strings.ReplaceAll(document, "{{base_href}}", html.EscapeString(r.basePath+"/"))
+	document = r.renderHTML(document)
 
 	return func(c fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, noStore)
-		c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
-
-		return c.SendString(document)
+		return sendHTML(c, document)
 	}
+}
+
+func (r *Presentation) watchVideo(c fiber.Ctx) error {
+	file, err := r.findTorrentFile(c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if !file.IsVideo() {
+		return fiber.NewError(fiber.StatusNotFound, "video not found")
+	}
+
+	if !file.Completed {
+		return fiber.NewError(fiber.StatusConflict, "video download is not complete")
+	}
+
+	detail := "torrents/" + file.Torrent.InfoHash.String()
+	mediaSource := "api/" + detail + "/files/" + file.PathHash
+	videoSource, playbackSource := mediaSource, ""
+
+	if file.IsMatroskaVideo() {
+		videoSource, playbackSource = "", mediaSource+"/playback"
+	}
+
+	document := r.renderHTML(
+		watchHTML,
+		"{{video_title}}", html.EscapeString(file.Name),
+		"{{download_source}}", html.EscapeString(mediaSource),
+		"{{video_attributes}}", watchVideoAttributes(videoSource, playbackSource),
+		"{{watch_source}}", html.EscapeString(mediaSource+"/watch-progress"),
+		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
+		"{{torrent_page}}", html.EscapeString(detail),
+	)
+
+	return sendHTML(c, document)
+}
+
+func (r *Presentation) renderHTML(document string, values ...string) string {
+	values = append(values, "{{base_href}}", html.EscapeString(r.basePath+"/"), "{{site_header}}", headerHTML)
+
+	return strings.NewReplacer(values...).Replace(document)
+}
+
+func watchVideoAttributes(videoSource, playbackSource string) string {
+	if playbackSource == "" {
+		return "data-media=\"" + html.EscapeString(videoSource) + "\""
+	}
+
+	return "data-playback=\"" + html.EscapeString(playbackSource) + "\""
+}
+
+func sendHTML(c fiber.Ctx, document string) error {
+	c.Set(fiber.HeaderCacheControl, noStore)
+	c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+
+	return c.SendString(strings.Replace(document, "{{theme_attribute}}", pageThemeAttribute(c), 1))
 }
 
 func serveWebScript(body string) fiber.Handler {

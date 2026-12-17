@@ -142,3 +142,87 @@ func TestDownloadProgressUsesSampledBytes(t *testing.T) {
 	require.NotNil(t, finished.ETASeconds)
 	require.Zero(t, *finished.ETASeconds)
 }
+
+func TestSeedingPauseIsIndependentAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
+
+	magnet, stopSource := makeLocalMagnet(t)
+	dataDir, unpackDir := t.TempDir(), t.TempDir()
+	service, stop := newTestService(t, dataDir, unpackDir)
+	ctx := t.Context()
+
+	require.NoError(t, service.SetAllSeedingPaused(ctx, true))
+
+	initial, err := service.DownloadAndSaveFromMagnet(ctx, magnet)
+	require.NoError(t, err)
+	require.False(t, initial.DownloadPaused)
+	require.True(t, initial.UploadPaused)
+	require.False(t, initial.Obj.Seeding())
+	requireTorrentCompleted(t, service, initial.InfoHash)
+	stopSource()
+
+	require.NoError(t, service.SetTorrentSeedingPaused(ctx, initial.InfoHash, true))
+	stop()
+
+	restored, _ := newTestService(t, dataDir, unpackDir)
+	require.NoError(t, restored.restartDownloadForAllTorrents(ctx))
+
+	stats, _ := restored.Stats()
+	require.True(t, stats.UploadsPaused)
+
+	require.NoError(t, restored.SetAllPaused(ctx, true))
+	require.NoError(t, restored.SetAllSeedingPaused(ctx, false))
+
+	paused, found := restored.GetTorrentByInfoHash(initial.InfoHash)
+	require.True(t, found)
+	require.True(t, paused.UploadPaused)
+	require.True(t, paused.DownloadPaused)
+	require.False(t, paused.Obj.Seeding())
+
+	require.NoError(t, restored.SetTorrentSeedingPaused(ctx, initial.InfoHash, false))
+
+	seeding, found := restored.GetTorrentByInfoHash(initial.InfoHash)
+	require.True(t, found)
+	require.False(t, seeding.UploadPaused)
+	require.True(t, seeding.DownloadPaused)
+	require.True(t, seeding.Obj.Seeding())
+	requireTorrentCompleted(t, restored, initial.InfoHash)
+
+	stats, _ = restored.Stats()
+	require.Equal(t, 1, stats.SeedingCount)
+	require.Zero(t, stats.DownloadingCount)
+
+	config := localClientConfig()
+	config.DataDir = t.TempDir()
+
+	peer, err := torrent.NewClient(config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.Empty(t, peer.Close()) })
+
+	metadata := seeding.Obj.Metainfo()
+	receiving, err := peer.AddTorrent(&metadata)
+	require.NoError(t, err)
+
+	receiving.DownloadAll()
+	seeding.Obj.AddPeers([]torrent.PeerInfo{{Addr: peer.ListenAddrs()[0]}})
+	require.Eventually(t, func() bool {
+		_, counters := restored.Stats()
+
+		return counters.BytesWrittenData.Int64() >= int64(len(sampleData))
+	}, 8*time.Second, 20*time.Millisecond)
+}
+
+func TestTransferRatesTrackBothDirections(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	initial := sampleTraffic(transferSample{}, now, 100, 40)
+	next := sampleTraffic(initial, now.Add(2*time.Second), 300, 240)
+
+	require.InDelta(t, 100, next.downloadRate, 0.0001)
+	require.InDelta(t, 100, next.uploadRate, 0.0001)
+
+	uploadOnly := sampleTraffic(next, now.Add(4*time.Second), 300, 280)
+	require.Zero(t, uploadOnly.downloadRate)
+	require.InDelta(t, 20, uploadOnly.uploadRate, 0.0001)
+}

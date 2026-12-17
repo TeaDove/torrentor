@@ -97,7 +97,10 @@ func newTestService(t *testing.T, dataDir, unpackDir string) (*Service, func()) 
 	scheduler, err := gocron.NewScheduler()
 	require.NoError(t, err)
 
-	supplier, err := torrentsupplier.NewSupplier(localClientConfig(), dataDir)
+	config := localClientConfig()
+	config.Seed = true
+
+	supplier, err := torrentsupplier.NewSupplier(config, dataDir)
 	require.NoError(t, err)
 
 	ffmpeg, err := ffmpegservice.NewService(t.Context())

@@ -1,0 +1,44 @@
+  <header class="site-header">
+    <div class="shell site-toolbar">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Torrentor
+      </a>
+      <nav class="site-nav" aria-label="Library">
+        <a id="library-link" href="./">Torrents</a>
+        <a id="history-link" href="history">Watch history</a>
+      </nav>
+      <div id="account-tools" hidden></div>
+    </div>
+  </header>
+
+  <template id="account-template">
+    <span id="account-avatar" aria-hidden="true"></span>
+    <span id="account-nickname"></span>
+    <button id="open-preferences" class="button quiet" type="button">Settings</button>
+    <button id="sign-out" class="button quiet" type="button">Sign out</button>
+    <p id="account-status" class="feedback" role="status" hidden></p>
+    <dialog id="preferences" aria-labelledby="preferences-title">
+      <form id="preferences-form" class="preferences-form">
+        <h2 id="preferences-title">Settings</h2>
+        <div class="auth-field">
+          <label for="theme">Appearance</label>
+          <select class="field" id="theme" name="theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="gruvbox">Gruvbox</option>
+          </select>
+        </div>
+        <label class="preferences-check" for="show-service-stats">
+          <input id="show-service-stats" name="show-service-stats" type="checkbox">
+          Show service statistics
+        </label>
+        <p id="preferences-status" class="feedback" role="status" hidden></p>
+        <div class="preferences-actions">
+          <button id="close-preferences" class="button secondary" type="button">Cancel</button>
+          <button id="save-preferences" class="button primary" type="submit">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+  </template>

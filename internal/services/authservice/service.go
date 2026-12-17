@@ -24,6 +24,44 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at);
+CREATE TABLE IF NOT EXISTS playback_choices (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    audio_id TEXT NOT NULL,
+    subtitle_id TEXT NOT NULL,
+    audio_language TEXT NOT NULL,
+    subtitle_language TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash)
+);
+CREATE INDEX IF NOT EXISTS playback_choices_recent ON playback_choices (nickname_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS watch_history (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    title TEXT NOT NULL,
+    position REAL NOT NULL,
+    duration REAL NOT NULL,
+    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+    observed_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash)
+);
+CREATE INDEX IF NOT EXISTS watch_history_recent ON watch_history (nickname_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS subtitle_preferences (
+    nickname_key TEXT PRIMARY KEY NOT NULL REFERENCES profiles(nickname_key),
+    size TEXT NOT NULL CHECK (size IN ('small', 'normal', 'large', 'largest'))
+);
+CREATE TABLE IF NOT EXISTS subtitle_timing (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    subtitle_id TEXT NOT NULL,
+    delay_ms INTEGER NOT NULL DEFAULT 0 CHECK (delay_ms BETWEEN -120000 AND 120000),
+    calibration TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash, subtitle_id)
+);
 `
 
 type Service struct {
@@ -64,6 +102,11 @@ func New(ctx context.Context, dataDir, password string) (*Service, error) {
 	_, err = db.ExecContext(ctx, schema)
 	if err != nil {
 		return nil, errors.Wrap(errors.Join(err, db.Close()), "initialize authentication database")
+	}
+
+	err = upgradeProfileTheme(ctx, db)
+	if err != nil {
+		return nil, errors.Wrap(errors.Join(err, db.Close()), "upgrade authentication database")
 	}
 
 	return &Service{db: db, password: sha256.Sum256([]byte(password))}, nil

@@ -25,10 +25,12 @@ type Service struct {
 	hashToTorrent   map[metainfo.Hash]*activeDownload
 	hashToTorrentMu sync.RWMutex
 	controls        downloadControls
+	traffic         transferSample
 	torrentOpsMu    sync.Mutex
 	torrentOps      map[metainfo.Hash]chan struct{}
 	pendingOps      sync.WaitGroup
 	monitors        sync.WaitGroup
+	playbackSlot    chan struct{}
 
 	monitorContext context.Context
 	stopMonitors   context.CancelFunc
@@ -57,6 +59,7 @@ func NewService(
 		startedAt:       startedAt,
 		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
 		torrentOps:      make(map[metainfo.Hash]chan struct{}),
+		playbackSlot:    make(chan struct{}, playbackParallelism),
 		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 
@@ -96,6 +99,10 @@ func NewService(
 
 		return nil, errors.Wrap(err, "failed to schedule job")
 	}
+
+	counters := torrentSupplier.Stats()
+	r.traffic = sampleTraffic(transferSample{}, time.Now(),
+		counters.BytesReadUsefulData.Int64(), counters.BytesWrittenData.Int64())
 
 	r.monitors.Go(func() { r.monitorProgress(monitorContext) })
 

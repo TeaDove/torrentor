@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"{{theme_attribute}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <base href="{{base_href}}">
+  <title>{{video_title}} · Torrentor</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
+  <link rel="stylesheet" href="assets/torrentor.css">
+  <link rel="stylesheet" href="assets/auth.css">
+  <script type="module" src="assets/watch.js"></script>
+  <script type="module" src="assets/account.js"></script>
+</head>
+<body>
+  {{site_header}}
+
+  <main class="shell main watch-page">
+    <a class="back-link" href="{{torrent_page}}">← Torrent details</a>
+    <h1>{{video_title}}</h1>
+    <video {{video_attributes}} data-watch-source="{{watch_source}}" data-watch-clock="{{watch_clock}}"
+      controls autoplay playsinline></video>
+    <div class="watch-actions">
+      <a class="button secondary" href="{{download_source}}" download>Download video</a>
+      <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>
+      <button id="playback-settings-button" class="button secondary" type="button"
+        popovertarget="playback-tracks" aria-label="Playback settings" title="Playback settings" hidden>
+        <span aria-hidden="true">⚙︎</span>
+      </button>
+    </div>
+    <p id="watch-status" class="feedback" role="status" hidden></p>
+    <div id="playback-tracks" class="playback-tracks" popover role="group" aria-label="Playback settings">
+      <details id="audio-control" name="playback-setting">
+        <summary><span>Audio</span><span class="setting-value" data-setting-value="audio"></span></summary>
+        <label class="sr-only" for="watch-audio">Audio</label>
+        <select id="watch-audio" class="field"></select>
+      </details>
+      <details id="subtitles-control" name="playback-setting">
+        <summary><span>Subtitles</span><span class="setting-value" data-setting-value="subtitles"></span></summary>
+        <label class="sr-only" for="watch-subtitles">Subtitles</label>
+        <select id="watch-subtitles" class="field"></select>
+      </details>
+      <details id="subtitle-delay-control" name="playback-setting">
+        <summary>
+          <span>Subtitle delay</span><span class="setting-value" data-setting-value="delay">0.0 s</span>
+        </summary>
+        <label class="sr-only" for="watch-subtitle-delay">Subtitle delay</label>
+        <div class="field subtitle-range">
+          <input id="watch-subtitle-delay" type="range" step="0.1" min="-120" max="120" value="0">
+        </div>
+      </details>
+      <details id="subtitle-size-control" name="playback-setting">
+        <summary><span>Subtitle size</span><span class="setting-value" data-setting-value="size"></span></summary>
+        <label class="sr-only" for="watch-subtitle-size">Subtitle size</label>
+        <div class="field subtitle-range">
+          <input id="watch-subtitle-size" type="range" min="0" max="3" step="1" value="1" aria-valuetext="Normal">
+          <div class="subtitle-size-ends" aria-hidden="true"><span>Small</span><span>Extra large</span></div>
+        </div>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

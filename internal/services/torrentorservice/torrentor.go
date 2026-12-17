@@ -120,7 +120,9 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 	download := &activeDownload{entity: entity, stop: stop, done: done}
 
 	r.hashToTorrentMu.Lock()
-	download.applyControl(r.controls.Paused, r.controls.Torrents[entity.InfoHash.String()])
+	control := r.controls.Torrents[entity.InfoHash.String()]
+	download.applyDownloadControl(r.controls.Paused, control)
+	download.applyUploadControl(r.controls.SeedingPaused, control)
 	r.hashToTorrent[entity.InfoHash] = download
 	snapshot := snapshotTorrent(entity)
 	r.hashToTorrentMu.Unlock()
@@ -136,11 +138,16 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 }
 
 type ServiceStats struct {
-	StartedAt       time.Time `json:"startedAt"`
-	TorrentsCount   int       `json:"torrentsCount"`
-	FilesCount      int       `json:"filesCount"`
-	TotalSize       string    `json:"totalSize"`
-	DownloadsPaused bool      `json:"downloadsPaused"`
+	StartedAt        time.Time `json:"startedAt"`
+	TorrentsCount    int       `json:"torrentsCount"`
+	FilesCount       int       `json:"filesCount"`
+	TotalSize        string    `json:"totalSize"`
+	DownloadsPaused  bool      `json:"downloadsPaused"`
+	UploadsPaused    bool      `json:"uploadsPaused"`
+	DownloadingCount int       `json:"downloadingCount"`
+	SeedingCount     int       `json:"seedingCount"`
+	DownloadRate     float64   `json:"downloadRate"`
+	UploadRate       float64   `json:"uploadRate"`
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
@@ -151,13 +158,25 @@ func (r *Service) makeTorrentStats() ServiceStats {
 		StartedAt:       r.startedAt,
 		TorrentsCount:   len(r.hashToTorrent),
 		DownloadsPaused: r.controls.Paused,
+		UploadsPaused:   r.controls.SeedingPaused,
+		DownloadRate:    r.traffic.downloadRate,
+		UploadRate:      r.traffic.uploadRate,
 	}
 
 	var size convutils.Byte
 
 	for _, download := range r.hashToTorrent {
-		size += download.entity.Size
-		stats.FilesCount += len(download.entity.FilePathMap)
+		entity := download.entity
+		size += entity.Size
+		stats.FilesCount += len(entity.FilePathMap)
+
+		switch {
+		case download.removing:
+		case entity.Completed && !entity.UploadPaused:
+			stats.SeedingCount++
+		case !entity.Completed && !entity.DownloadPaused:
+			stats.DownloadingCount++
+		}
 	}
 
 	stats.TotalSize = size.String()

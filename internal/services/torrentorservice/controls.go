@@ -21,11 +21,13 @@ var (
 )
 
 type downloadControls struct {
-	Paused   bool                      `json:"paused"`
-	Torrents map[string]torrentControl `json:"torrents,omitempty"`
+	SeedingPaused bool                      `json:"seedingPaused,omitempty"`
+	Paused        bool                      `json:"paused"`
+	Torrents      map[string]torrentControl `json:"torrents,omitempty"`
 }
 
 type torrentControl struct {
+	SeedingPaused bool     `json:"seedingPaused,omitempty"`
 	Paused        bool     `json:"paused"`
 	PriorityFiles []string `json:"priorityFiles,omitempty"`
 }
@@ -65,7 +67,7 @@ func (r *Service) saveTorrentControl(ctx context.Context, infoHash metainfo.Hash
 	controls.Torrents = make(map[string]torrentControl, len(r.controls.Torrents)+1)
 	maps.Copy(controls.Torrents, r.controls.Torrents)
 
-	if control.Paused || len(control.PriorityFiles) > 0 {
+	if control.Paused || control.SeedingPaused || len(control.PriorityFiles) > 0 {
 		controls.Torrents[infoHash.String()] = control
 	} else {
 		delete(controls.Torrents, infoHash.String())
@@ -92,7 +94,7 @@ func (r *Service) SetAllPaused(ctx context.Context, paused bool) error {
 
 	for infoHash, download := range r.hashToTorrent {
 		if !download.removing {
-			download.applyControl(paused, controls.Torrents[infoHash.String()])
+			download.applyDownloadControl(paused, controls.Torrents[infoHash.String()])
 		}
 	}
 
@@ -105,6 +107,39 @@ func (r *Service) SetTorrentPaused(ctx context.Context, infoHash metainfo.Hash, 
 	})
 
 	return errors.Wrap(err, "set torrent pause")
+}
+
+func (r *Service) SetAllSeedingPaused(ctx context.Context, paused bool) error {
+	r.hashToTorrentMu.Lock()
+	defer r.hashToTorrentMu.Unlock()
+
+	if r.controls.SeedingPaused == paused {
+		return nil
+	}
+
+	controls := r.controls
+	controls.SeedingPaused = paused
+
+	err := r.saveDownloadControls(ctx, controls)
+	if err != nil {
+		return errors.Wrap(err, "set global seeding pause")
+	}
+
+	for infoHash, download := range r.hashToTorrent {
+		if !download.removing {
+			download.applyUploadControl(paused, controls.Torrents[infoHash.String()])
+		}
+	}
+
+	return nil
+}
+
+func (r *Service) SetTorrentSeedingPaused(ctx context.Context, infoHash metainfo.Hash, paused bool) error {
+	err := r.updateTorrentControl(ctx, infoHash, "", func(control *torrentControl) {
+		control.SeedingPaused = paused
+	})
+
+	return errors.Wrap(err, "set torrent seeding pause")
 }
 
 func (r *Service) SetFilePriority(
@@ -160,7 +195,10 @@ func (r *Service) updateTorrentControl(
 
 	update(&control)
 
-	if previous.Paused == control.Paused && slices.Equal(previous.PriorityFiles, control.PriorityFiles) {
+	downloadChanged := previous.Paused != control.Paused || !slices.Equal(previous.PriorityFiles, control.PriorityFiles)
+	uploadChanged := previous.SeedingPaused != control.SeedingPaused
+
+	if !downloadChanged && !uploadChanged {
 		return nil
 	}
 
@@ -169,7 +207,13 @@ func (r *Service) updateTorrentControl(
 		return errors.Wrap(err, "update torrent control")
 	}
 
-	download.applyControl(r.controls.Paused, control)
+	if downloadChanged {
+		download.applyDownloadControl(r.controls.Paused, control)
+	}
+
+	if uploadChanged {
+		download.applyUploadControl(r.controls.SeedingPaused, control)
+	}
 
 	return nil
 }
@@ -185,7 +229,7 @@ func (d *activeDownload) hasPendingPriority(control torrentControl) bool {
 	return false
 }
 
-func (d *activeDownload) applyControl(allPaused bool, control torrentControl) {
+func (d *activeDownload) applyDownloadControl(allPaused bool, control torrentControl) {
 	d.entity.Obj.DisallowDataDownload()
 	d.entity.Paused = control.Paused
 	d.entity.DownloadPaused = allPaused || control.Paused
@@ -197,6 +241,19 @@ func (d *activeDownload) applyControl(allPaused bool, control torrentControl) {
 	}
 
 	d.sampleProgress(time.Now(), true)
+}
+
+func (d *activeDownload) applyUploadControl(allPaused bool, control torrentControl) {
+	d.entity.SeedingPaused = control.SeedingPaused
+	d.entity.UploadPaused = allPaused || control.SeedingPaused
+
+	if d.entity.UploadPaused {
+		d.entity.Obj.DisallowDataUpload()
+
+		return
+	}
+
+	d.entity.Obj.AllowDataUpload()
 }
 
 func (d *activeDownload) setFilePriorities(control torrentControl, prioritizing bool) {

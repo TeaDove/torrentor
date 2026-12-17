@@ -19,11 +19,16 @@ func NewService(_ context.Context) (*Service, error) {
 }
 
 func runWithErr(ctx context.Context, stream *ffmpeg.Stream) error {
+	return runFFmpeg(ctx, "", stream)
+}
+
+func runFFmpeg(ctx context.Context, directory string, stream *ffmpeg.Stream) error {
 	var ffmpegErrBuf bytes.Buffer
 
 	t0 := time.Now()
 	args := stream.OverWriteOutput().GetArgs()
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
+	command.Dir = directory
 	command.Stderr = &ffmpegErrBuf
 
 	err := command.Run()
@@ -36,6 +41,11 @@ func runWithErr(ctx context.Context, stream *ffmpeg.Stream) error {
 		Msg("ffmpeg.called")
 
 	if err != nil {
+		contextErr := ctx.Err()
+		if contextErr != nil {
+			return errors.Wrap(contextErr, "stop ffmpeg")
+		}
+
 		if ffmpegErrBuf.Len() > 0 {
 			return errors.Errorf("failed to run ffmpeg: %s", ffmpegErrBuf.String())
 		}

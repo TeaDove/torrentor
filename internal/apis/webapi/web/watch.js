@@ -1,0 +1,386 @@
+import { appURL, goToLogin } from "./paths.js";
+import { trackWatchProgress } from "./watchhistory.js";
+
+const video = document.querySelector("video");
+const feedback = document.getElementById("watch-status");
+const retry = document.getElementById("watch-retry");
+const controls = document.getElementById("playback-tracks");
+const settingsButton = document.getElementById("playback-settings-button");
+const audioSelect = document.getElementById("watch-audio");
+const subtitleSelect = document.getElementById("watch-subtitles");
+const subtitleSizeInput = document.getElementById("watch-subtitle-size");
+const subtitleSizes = [
+  { value: "small", label: "Small" },
+  { value: "normal", label: "Normal" },
+  { value: "large", label: "Large" },
+  { value: "largest", label: "Extra large" },
+];
+const subtitleDelayInput = document.getElementById("watch-subtitle-delay");
+const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const originalCueTimes = new WeakMap();
+const source = video.dataset.playback ? appURL(video.dataset.playback) : "";
+const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request);
+const languageNames = typeof Intl.DisplayNames === "function"
+  ? new Intl.DisplayNames([navigator.language], { type: "language" })
+  : null;
+
+let setAudio = () => {};
+let destroyPlayer = () => {};
+let pendingSave = Promise.resolve();
+let pendingStyleSave = Promise.resolve();
+let pendingDelaySave = Promise.resolve();
+let delayPreviewFrame = 0;
+let subtitleTimings = {};
+let hlsLibrary;
+
+function status(message, error = false) {
+  feedback.textContent = message;
+  feedback.hidden = !message;
+  feedback.classList.toggle("error", error);
+}
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+
+  if (response.status === 401) {
+    goToLogin();
+    throw new Error("Sign in to continue.");
+  }
+
+  if (!response.ok) throw new Error("The playback request failed.");
+  return response;
+}
+
+function trackLabel(track, index) {
+  const language = track.language ? languageNames?.of(track.language) || track.language : "";
+  const parts = [language, track.title].filter(Boolean);
+
+  if (!parts.length) parts.push("Track " + (index + 1));
+  if (track.forced) parts.push("Forced");
+  if (track.external) parts.push("Separate file");
+  if (!track.available) parts.push("Unavailable");
+  return parts.join(" · ");
+}
+
+function selectTrack(tracks, savedID, preferredLanguage, optional) {
+  if (savedID === "" && optional) return "";
+  const available = tracks.filter((track) => track.available);
+  const preferred = preferredLanguage?.split("-")[0];
+
+  return (available.find((track) => track.id === savedID)
+    ?? available.find((track) => preferred && track.language?.split("-")[0] === preferred)
+    ?? available.find((track) => track.default)
+    ?? (optional ? undefined : available[0]))?.id ?? "";
+}
+
+function fillTracks(select, tracks, selected, optional) {
+  select.replaceChildren();
+
+  if (optional) select.add(new Option("Off", ""));
+  tracks.forEach((track, index) => {
+    const option = new Option(trackLabel(track, index), track.id);
+    option.disabled = !track.available;
+    select.add(option);
+  });
+
+  select.value = selected;
+}
+
+function showSettingValue(setting, value) {
+  const summaryValue = controls.querySelector('[data-setting-value="' + setting + '"]');
+  summaryValue.textContent = value;
+  summaryValue.title = value;
+}
+
+function positionPlaybackSettings() {
+  const anchor = settingsButton.getBoundingClientRect();
+  const gap = 8;
+  const above = anchor.top - 2 * gap;
+  const below = window.innerHeight - anchor.bottom - 2 * gap;
+  const openAbove = above >= 250 || above >= below;
+  const right = document.documentElement.clientWidth - anchor.right;
+  controls.style.right = Math.max(gap, right) + "px";
+  controls.style.bottom = openAbove ? window.innerHeight - anchor.top + gap + "px" : "auto";
+  controls.style.top = openAbove ? "auto" : anchor.bottom + gap + "px";
+  controls.style.maxHeight = Math.max(0, openAbove ? above : below) + "px";
+}
+
+function cueCorrection(time, points = []) {
+  if (!points.length) return 0;
+  if (time <= points[0].at) return points[0].offset;
+
+  for (let index = 1; index < points.length; index += 1) {
+    const next = points[index];
+    if (time <= next.at) {
+      const previous = points[index - 1];
+      const ratio = (time - previous.at) / (next.at - previous.at);
+      return previous.offset + (next.offset - previous.offset) * ratio;
+    }
+  }
+
+  return points.at(-1).offset;
+}
+
+function applySubtitleTiming(element) {
+  const { delayMs = 0, calibration = [] } = subtitleTimings[element.dataset.id] ?? {};
+  const cues = Array.from(element.track.cues ?? []);
+  const delay = delayMs / 1000;
+
+  for (const cue of cues) {
+    if (!originalCueTimes.has(cue)) originalCueTimes.set(cue, [cue.startTime, cue.endTime]);
+    const [start, end] = originalCueTimes.get(cue);
+    const adjustedStart = Math.max(0, start + delay + cueCorrection(start, calibration));
+    const adjustedEnd = Math.max(adjustedStart, end + delay + cueCorrection(end, calibration));
+
+    if (cue.startTime !== adjustedStart) cue.startTime = adjustedStart;
+    if (cue.endTime !== adjustedEnd) cue.endTime = adjustedEnd;
+  }
+}
+
+function showSubtitleDelay(seconds) {
+  const value = delayFormatter.format(seconds) + " s";
+  showSettingValue("delay", subtitleDelayInput.disabled ? "Off" : value);
+  subtitleDelayInput.setAttribute("aria-valuetext", value);
+}
+
+function setSubtitle(id) {
+  showSettingValue("subtitles", subtitleSelect.selectedOptions[0]?.text ?? "Off");
+  const delay = (subtitleTimings[id]?.delayMs ?? 0) / 1000;
+  subtitleDelayInput.value = String(delay);
+  subtitleDelayInput.disabled = !id;
+  showSubtitleDelay(delay);
+
+  for (const element of video.querySelectorAll("track")) {
+    const selected = element.dataset.id === id;
+    element.track.mode = selected ? "showing" : "disabled";
+    if (selected) applySubtitleTiming(element);
+  }
+}
+
+function previewSubtitleDelay() {
+  const id = subtitleSelect.value;
+  const seconds = subtitleDelayInput.valueAsNumber;
+  if (!id || !Number.isFinite(seconds)) return;
+
+  const delayMs = Math.round(seconds * 1000);
+  subtitleTimings[id] = { ...subtitleTimings[id], delayMs };
+  showSubtitleDelay(seconds);
+
+  if (!delayPreviewFrame) {
+    delayPreviewFrame = requestAnimationFrame(() => {
+      delayPreviewFrame = 0;
+      const showing = [...video.querySelectorAll("track")].find((element) => element.track.mode === "showing");
+      if (showing) applySubtitleTiming(showing);
+    });
+  }
+
+  return { subtitle: id, delayMs };
+}
+
+function saveSubtitleDelay() {
+  const choice = previewSubtitleDelay();
+  if (!choice) return;
+
+  pendingDelaySave = pendingDelaySave
+    .then(() => request(source + "/subtitle-delay", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(choice),
+    }))
+    .catch(() => status("Could not save your subtitle delay.", true));
+}
+
+function showPlayer(tracks, preferences) {
+  const { audio, subtitles } = tracks;
+  const audioID = selectTrack(audio, preferences.choice?.audio, preferences.audioLanguage, false);
+  const subtitleID = selectTrack(subtitles, preferences.choice?.subtitle, preferences.subtitleLanguage, true);
+
+  fillTracks(audioSelect, audio, audioID, false);
+  fillTracks(subtitleSelect, subtitles, subtitleID, true);
+  showSettingValue("audio", audioSelect.selectedOptions[0]?.text ?? "Unavailable");
+  document.getElementById("audio-control").hidden = !audio.length;
+  audioSelect.disabled = audio.length < 2;
+  const hasSubtitles = subtitles.some((track) => track.available);
+  subtitleSelect.disabled = !hasSubtitles;
+  document.getElementById("subtitles-control").hidden = !subtitles.length;
+  document.getElementById("subtitle-size-control").hidden = !hasSubtitles;
+  const subtitleSizeIndex = subtitleSizes.findIndex((size) => size.value === preferences.subtitleSize);
+  subtitleSizeInput.valueAsNumber = subtitleSizeIndex < 0 ? 1 : subtitleSizeIndex;
+  previewSubtitleSize();
+  document.getElementById("subtitle-delay-control").hidden = !hasSubtitles;
+  subtitleTimings = preferences.subtitleTiming ?? {};
+
+  for (const track of video.querySelectorAll("track")) track.remove();
+  for (const subtitle of subtitles.filter((track) => track.available)) {
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.label = trackLabel(subtitle, subtitles.indexOf(subtitle));
+    track.srclang = subtitle.language || "und";
+    track.dataset.id = subtitle.id;
+    track.src = subtitle.external
+      ? source + "/subtitles/" + subtitle.id.slice("file-".length)
+      : source + "/media/subtitle-" + subtitle.id + ".vtt";
+    track.addEventListener("load", () => applySubtitleTiming(track));
+    track.addEventListener("error", () => {
+      if (subtitleSelect.value === subtitle.id) status("Could not load the selected subtitles.", true);
+    });
+    video.append(track);
+  }
+
+  setSubtitle(subtitleID);
+  settingsButton.hidden = !audio.length && !subtitles.length;
+}
+
+function previewSubtitleSize() {
+  const { value, label } = subtitleSizes[subtitleSizeInput.valueAsNumber];
+  video.dataset.subtitleSize = value;
+  subtitleSizeInput.setAttribute("aria-valuetext", label);
+  showSettingValue("size", label);
+  return value;
+}
+
+function saveSubtitleSize() {
+  const size = previewSubtitleSize();
+  pendingStyleSave = pendingStyleSave
+    .then(() => request(appURL("api/settings/subtitles"), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ size }),
+    }))
+    .catch(() => status("Could not save your subtitle size.", true));
+}
+
+function loadHLS() {
+  hlsLibrary ??= new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = appURL("assets/hls.min.js");
+    script.onload = () => resolve(window.Hls);
+    script.onerror = () => resolve(undefined);
+    document.head.append(script);
+  });
+
+  return hlsLibrary;
+}
+
+function startHLS(Hls, manifest) {
+  const hls = new Hls();
+  destroyPlayer = () => hls.destroy();
+  setAudio = (id) => {
+    const index = hls.audioTracks.findIndex((track) => track.url?.endsWith("/audio-" + id + ".m3u8"));
+    if (index >= 0 && hls.audioTrack !== index) hls.audioTrack = index;
+  };
+
+  hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => setAudio(audioSelect.value));
+  hls.on(Hls.Events.ERROR, (_event, error) => {
+    if (error.fatal) playbackError("Could not play the prepared video.");
+  });
+  hls.loadSource(manifest);
+  hls.attachMedia(video);
+}
+
+function startNativeHLS(manifest, tracks) {
+  const nativeAudio = video.audioTracks;
+
+  setAudio = (id) => {
+    const index = tracks.findIndex((track) => track.id === id);
+    if (!nativeAudio || index < 0 || index >= nativeAudio.length) return;
+
+    for (let position = 0; position < nativeAudio.length; position += 1) {
+      nativeAudio[position].enabled = position === index;
+    }
+  };
+
+  const selectCurrentAudio = () => setAudio(audioSelect.value);
+  nativeAudio?.addEventListener("addtrack", selectCurrentAudio);
+  destroyPlayer = () => nativeAudio?.removeEventListener("addtrack", selectCurrentAudio);
+  if (!nativeAudio) audioSelect.disabled = true;
+  video.src = manifest;
+}
+
+function playbackError(message) {
+  status(message, true);
+  retry.hidden = !source;
+}
+
+async function prepare(forceRetry = false) {
+  destroyPlayer();
+  retry.hidden = true;
+  controls.hidePopover?.();
+  settingsButton.hidden = true;
+  status("Preparing video and tracks…");
+
+  try {
+    let response = await request(source + (forceRetry ? "?retry=true" : ""), { method: "PUT" });
+    let playback = await response.json();
+
+    while (playback.state === "queued" || playback.state === "preparing") {
+      status(playback.state === "queued" ? "Waiting to prepare video…" : "Preparing video and tracks…");
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      response = await request(source);
+      playback = await response.json();
+    }
+
+    if (playback.state !== "ready") throw new Error("Could not prepare this video.");
+
+    const [Hls] = await Promise.all([loadHLS(), watchHistory]);
+    const manifest = new URL(source + "/media/master.m3u8", document.baseURI).href;
+    showPlayer(playback.media, playback.preferences);
+
+    if (Hls?.isSupported()) {
+      startHLS(Hls, manifest);
+    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      startNativeHLS(manifest, playback.media.audio);
+    } else {
+      throw new Error("This browser cannot play this video stream.");
+    }
+
+    status("");
+  } catch (error) {
+    playbackError(error.message);
+  }
+}
+
+function saveChoice() {
+  const choice = { audio: audioSelect.value, subtitle: subtitleSelect.value };
+
+  pendingSave = pendingSave
+    .then(() => request(source + "/choice", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(choice),
+    }))
+    .catch(() => status("Could not save your track selection.", true));
+}
+
+function repositionPlaybackSettings() {
+  if (controls.matches(":popover-open")) positionPlaybackSettings();
+}
+
+controls.addEventListener("beforetoggle", (event) => {
+  if (event.newState === "open") {
+    positionPlaybackSettings();
+  } else {
+    controls.querySelectorAll("details[open]").forEach((section) => { section.open = false; });
+  }
+});
+window.addEventListener("resize", repositionPlaybackSettings);
+window.addEventListener("scroll", repositionPlaybackSettings, { passive: true });
+
+audioSelect.addEventListener("change", () => {
+  showSettingValue("audio", audioSelect.selectedOptions[0].text);
+  setAudio(audioSelect.value);
+  saveChoice();
+});
+subtitleSelect.addEventListener("change", () => {
+  setSubtitle(subtitleSelect.value);
+  saveChoice();
+});
+subtitleSizeInput.addEventListener("input", previewSubtitleSize);
+subtitleSizeInput.addEventListener("change", saveSubtitleSize);
+subtitleDelayInput.addEventListener("input", previewSubtitleDelay);
+subtitleDelayInput.addEventListener("change", saveSubtitleDelay);
+retry.addEventListener("click", () => void prepare(true));
+video.addEventListener("error", () => playbackError("Could not load the video."));
+
+if (source) void prepare();
+else void watchHistory.then(() => { video.src = appURL(video.dataset.media); });

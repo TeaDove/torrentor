@@ -42,8 +42,22 @@ func TestAccessRequiresSession(t *testing.T) {
 		{name: "download", path: "/api/torrents/download", method: http.MethodPost, status: http.StatusUnauthorized},
 		{name: "delete", path: "/api" + torrent, method: http.MethodDelete, status: http.StatusUnauthorized},
 		{name: "file", path: "/api" + torrent + "/files/file", method: http.MethodGet, status: http.StatusUnauthorized},
+		{name: "archive", path: "/api" + torrent + "/archive", method: http.MethodGet, status: http.StatusUnauthorized},
+		{
+			name:   "playback asset",
+			path:   "/api" + torrent + "/files/file/playback/media/master.m3u8",
+			method: http.MethodGet,
+			status: http.StatusUnauthorized,
+		},
 		{name: "profile", path: "/api/session", method: http.MethodGet, status: http.StatusUnauthorized},
 		{name: "settings", path: "/api/settings", method: http.MethodPut, status: http.StatusUnauthorized},
+		{name: "history", path: "/api/watch-history", method: http.MethodGet, status: http.StatusUnauthorized},
+		{
+			name:   "watch progress",
+			path:   "/api" + torrent + "/files/file/watch-progress",
+			method: http.MethodPut,
+			status: http.StatusUnauthorized,
+		},
 		{name: "pause all", path: "/api/downloads/pause", method: http.MethodPut, status: http.StatusUnauthorized},
 		{name: "pause torrent", path: "/api" + torrent + "/pause", method: http.MethodPut, status: http.StatusUnauthorized},
 		{
@@ -112,18 +126,18 @@ func TestProfilePreferencesAndSignOut(t *testing.T) {
 	app := newAuthApp(t, t.TempDir(), fixturePassword, false, "")
 	first := signIn(t, app, "", "Mi\u0301na", fixturePassword)
 
-	settings := exchange(t, app, http.MethodPut, "/api/settings", `{"theme":"dark","showServiceStats":false}`, first)
+	settings := exchange(t, app, http.MethodPut, "/api/settings", `{"theme":"gruvbox","showServiceStats":false}`, first)
 	require.Equal(t, http.StatusOK, settings.StatusCode)
 
 	sameProfile := signIn(t, app, "", "  mína ", fixturePassword)
 	profile := getProfile(t, app, sameProfile)
 	require.Equal(t, "Mína", profile.Nickname)
-	require.Equal(t, "dark", profile.Theme)
+	require.Equal(t, "gruvbox", profile.Theme)
 	require.False(t, profile.ShowServiceStats)
 
 	otherProfile := signIn(t, app, "", "Viewer", fixturePassword)
 	profile = getProfile(t, app, otherProfile)
-	require.Equal(t, "system", profile.Theme)
+	require.Equal(t, "gruvbox", profile.Theme)
 	require.True(t, profile.ShowServiceStats)
 
 	response := exchange(t, app, http.MethodPost, "/api/logout", "", sameProfile)
@@ -133,7 +147,7 @@ func TestProfilePreferencesAndSignOut(t *testing.T) {
 
 	response = exchange(t, app, http.MethodGet, "/api/session", "", sameProfile)
 	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
-	require.Equal(t, "dark", getProfile(t, app, first).Theme)
+	require.Equal(t, "gruvbox", getProfile(t, app, first).Theme)
 }
 
 func TestSettingsSurvivePasswordRotation(t *testing.T) {

@@ -19,6 +19,8 @@ type activeDownload struct {
 	stop   func()
 	done   <-chan struct{}
 
+	playback     map[string]*playbackJob
+	archives     int
 	removing     bool
 	prioritizing bool
 	sampledAt    time.Time
@@ -81,7 +83,16 @@ func (r *Service) DeleteTorrentByInfoHash(ctx context.Context, infoHash metainfo
 		return false, errors.Wrap(err, "check torrent deletion")
 	}
 
-	if !pending && r.activeTorrent(infoHash) == nil {
+	r.hashToTorrentMu.RLock()
+	download, exists := r.hashToTorrent[infoHash]
+	archiveInUse := exists && download.archives > 0
+	r.hashToTorrentMu.RUnlock()
+
+	if archiveInUse {
+		return false, ErrArchiveInUse
+	}
+
+	if !pending && !exists {
 		return false, nil
 	}
 
@@ -112,11 +123,19 @@ func (r *Service) finishDeletion(ctx context.Context, infoHash metainfo.Hash) er
 	if download != nil {
 		download.removing = true
 		download.stop()
+
+		for _, job := range download.playback {
+			job.cancel()
+		}
 	}
 	r.hashToTorrentMu.Unlock()
 
 	if download != nil {
 		<-download.done
+
+		for _, job := range download.playback {
+			<-job.done
+		}
 
 		download.entity.Obj.Drop()
 	}
@@ -164,4 +183,29 @@ func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
 	}
 
 	return nil
+}
+
+func (r *Service) WatchableFiles() map[string]map[string]bool {
+	r.hashToTorrentMu.RLock()
+	defer r.hashToTorrentMu.RUnlock()
+
+	files := make(map[string]map[string]bool, len(r.hashToTorrent))
+
+	for hash, download := range r.hashToTorrent {
+		if download.removing {
+			continue
+		}
+
+		watchable := make(map[string]bool)
+
+		for pathHash, file := range download.entity.FileHashMap {
+			if file.Completed && file.IsVideo() {
+				watchable[pathHash] = true
+			}
+		}
+
+		files[hash.String()] = watchable
+	}
+
+	return files
 }

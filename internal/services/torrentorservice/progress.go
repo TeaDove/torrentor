@@ -24,11 +24,20 @@ func (r *Service) monitorProgress(ctx context.Context) {
 	}
 }
 
+type transferSample struct {
+	at                         time.Time
+	downloadBytes, uploadBytes int64
+	downloadRate, uploadRate   float64
+}
+
 func (r *Service) updateProgress() {
+	counters := r.torrentSupplier.Stats()
+	now := time.Now()
+
 	r.hashToTorrentMu.Lock()
 	defer r.hashToTorrentMu.Unlock()
 
-	now := time.Now()
+	r.traffic = sampleTraffic(r.traffic, now, counters.BytesReadUsefulData.Int64(), counters.BytesWrittenData.Int64())
 
 	for infoHash, download := range r.hashToTorrent {
 		if download.removing || (download.entity.Completed && download.entity.Progress.Percent == 100) {
@@ -98,4 +107,16 @@ func measureProgress(
 	}
 
 	return progress
+}
+
+func sampleTraffic(previous transferSample, now time.Time, downloaded, uploaded int64) transferSample {
+	next := transferSample{at: now, downloadBytes: downloaded, uploadBytes: uploaded}
+
+	elapsed := now.Sub(previous.at).Seconds()
+	if !previous.at.IsZero() && elapsed > 0 {
+		next.downloadRate = float64(max(0, downloaded-previous.downloadBytes)) / elapsed
+		next.uploadRate = float64(max(0, uploaded-previous.uploadBytes)) / elapsed
+	}
+
+	return next
 }
