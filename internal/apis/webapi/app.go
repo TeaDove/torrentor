@@ -57,6 +57,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Use(r.requireSession)
 	api.Get("/session", r.sessionProfile)
 	api.Put("/settings", r.updatePreferences)
+	api.Put("/settings/subtitles", r.updateSubtitleSize)
 
 	api.Get("/torrents", r.listTorrents)
 	api.Get("/stats", r.statsTorrents)
@@ -75,6 +76,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Get("/torrents/:infoHash/files/:pathHash/playback", r.playbackStatus)
 	api.Put("/torrents/:infoHash/files/:pathHash/playback", r.startPlayback)
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/choice", r.savePlaybackChoice)
+	api.Put("/torrents/:infoHash/files/:pathHash/playback/subtitle-delay", r.saveSubtitleDelay)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:asset", sandboxFileResponse, r.playbackAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/subtitles/:subtitleHash",
 		sandboxFileResponse, r.playbackSubtitle)

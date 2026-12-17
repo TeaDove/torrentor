@@ -10,6 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/services/authservice"
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 )
 
@@ -56,7 +57,17 @@ func (r *Presentation) getTorrent(c fiber.Ctx) error {
 		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}
 
-	return c.JSON(torrent)
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+
+	progress, err := r.authService.TorrentWatchProgress(c.Context(), profile.Nickname, infoHash.String())
+	if err != nil {
+		return authenticationFailure(c, err)
+	}
+
+	return c.JSON(struct {
+		*dto.TorrentEntity
+		WatchProgress map[string]authservice.WatchProgress `json:"watchProgress,omitempty"`
+	}{TorrentEntity: torrent, WatchProgress: progress})
 }
 
 func (r *Presentation) getTorrentFile(c fiber.Ctx) error {

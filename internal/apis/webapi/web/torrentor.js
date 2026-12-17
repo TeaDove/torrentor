@@ -395,6 +395,16 @@ function fileStatus(file, torrent) {
   return file.queued ? "Waiting for priority files" : "In progress";
 }
 
+function fileWatchBadge(history) {
+  const started = Boolean(history);
+  const completed = Boolean(history?.completed);
+  const position = started && history.position > 0 ? " · " + watchPosition(history.position) : "";
+  const label = completed ? "Watched" : started ? "Partially watched" + position : "Unwatched";
+  const badge = node("span", label, "badge watch-badge");
+  badge.dataset.watchState = completed ? "complete" : started ? "partial" : "unwatched";
+  return badge;
+}
+
 function fileRow(file, torrent, setPriority) {
   const row = node("tr");
   const name = node("td");
@@ -406,6 +416,7 @@ function fileRow(file, torrent, setPriority) {
   const progress = node("td");
   progress.append(progressMeter(file.progress, file.name + " download progress"));
   progress.append(node("span", progressText(file.progress), "progress-details"));
+  if (file.mimetype?.startsWith("video/")) progress.append(fileWatchBadge(torrent.watchProgress?.[file.pathHash]));
 
   const actionsCell = node("td");
   row.append(name, node("td", fileStatus(file, torrent)), node("td", bytes(file.size)), progress, actionsCell);
@@ -414,14 +425,16 @@ function fileRow(file, torrent, setPriority) {
 
   const path = torrentURL(torrent.infoHash) + "/files/" + file.pathHash;
   const actions = node("div", undefined, "file-actions");
-  const priority = node("button", file.priority ? "Remove priority" : "Prioritize", "button secondary");
-  priority.type = "button";
-  priority.dataset.priority = "";
-  priority.id = "priority-" + file.pathHash;
-  priority.setAttribute("aria-pressed", String(file.priority));
-  priority.setAttribute("aria-label", priority.textContent + ": " + file.name);
-  priority.addEventListener("click", () => void setPriority(path, !file.priority));
-  actions.append(priority);
+  if (!file.completed && !torrent.completed) {
+    const priority = node("button", file.priority ? "Remove priority" : "Prioritize", "button secondary");
+    priority.type = "button";
+    priority.dataset.priority = "";
+    priority.id = "priority-" + file.pathHash;
+    priority.setAttribute("aria-pressed", String(file.priority));
+    priority.setAttribute("aria-label", priority.textContent + ": " + file.name);
+    priority.addEventListener("click", () => void setPriority(path, !file.priority));
+    actions.append(priority);
+  }
 
   if (file.completed) {
     const url = apiURL(path);

@@ -26,6 +26,19 @@
         <label for="watch-subtitles">Subtitles</label>
         <select id="watch-subtitles" class="field"></select>
       </div>
+      <div id="subtitle-delay-control">
+        <label for="watch-subtitle-delay">Subtitle delay (s)</label>
+        <input id="watch-subtitle-delay" class="field" type="number" step="0.1" min="-120" max="120" value="0">
+      </div>
+      <div id="subtitle-size-control">
+        <label for="watch-subtitle-size">Subtitle size</label>
+        <select id="watch-subtitle-size" class="field">
+          <option value="small">Small</option>
+          <option value="normal" selected>Normal</option>
+          <option value="large">Large</option>
+          <option value="largest">Extra large</option>
+        </select>
+      </div>
     </div>
     <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>
     <a class="button secondary" href="{{download_source}}" download>Download video</a>

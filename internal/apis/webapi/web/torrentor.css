@@ -331,7 +331,15 @@ h2 {
   font-size: 0.75rem;
 }
 
-.site-nav { display: flex; }
+.site-toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+  min-width: 0;
+}
 
 .table-scroll {
   overflow-x: auto;
@@ -347,6 +355,22 @@ h2 {
 .history-table col:first-child { width: 46%; }
 .history-table col:nth-child(2) { width: 25%; }
 .history-table col:nth-child(3) { width: 29%; }
+
+.watch-badge {
+  display: inline-block;
+  margin-block-start: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.watch-badge[data-watch-state="partial"] {
+  color: light-dark(#714219, #ffe2aa);
+  background: light-dark(#fff0cc, #46321f);
+}
+
+.watch-badge[data-watch-state="complete"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 
 .sort-heading {
   min-height: 2rem;
@@ -542,6 +566,22 @@ dialog::backdrop { background: #0c1713a0; }
   max-height: 75vh;
   background: #101914;
   border-radius: 0.625rem;
+}
+
+.watch-page video[data-subtitle-size]::cue {
+  font-size: clamp(0.9rem, 3vmin, 2rem);
+}
+
+.watch-page video[data-subtitle-size="small"]::cue {
+  font-size: clamp(0.75rem, 2.4vmin, 1.6rem);
+}
+
+.watch-page video[data-subtitle-size="large"]::cue {
+  font-size: clamp(1.125rem, 3.75vmin, 2.5rem);
+}
+
+.watch-page video[data-subtitle-size="largest"]::cue {
+  font-size: clamp(1.35rem, 4.5vmin, 3rem);
 }
 
 .playback-tracks {

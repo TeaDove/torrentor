@@ -146,3 +146,27 @@ func authenticationFailure(c fiber.Ctx, err error) error {
 
 	return fiber.ErrInternalServerError
 }
+
+func (r *Presentation) updateSubtitleSize(c fiber.Ctx) error {
+	type subtitleSizeRequest struct {
+		Size string `json:"size"`
+	}
+
+	request, err := readAuthJSON[subtitleSizeRequest](c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	current := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+
+	err = r.authService.UpdateSubtitleSize(c.Context(), current.Nickname, request.Size)
+	if errors.Is(err, authservice.ErrInvalidSubtitleSize) {
+		return fiber.NewError(fiber.StatusBadRequest, authservice.ErrInvalidSubtitleSize.Error())
+	}
+
+	if err != nil {
+		return authenticationFailure(c, err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}

@@ -14,9 +14,11 @@ type PlaybackChoice struct {
 }
 
 type PlaybackPreferences struct {
-	Choice           *PlaybackChoice `json:"choice,omitempty"`
-	AudioLanguage    string          `json:"audioLanguage,omitempty"`
-	SubtitleLanguage string          `json:"subtitleLanguage,omitempty"`
+	Choice           *PlaybackChoice           `json:"choice,omitempty"`
+	AudioLanguage    string                    `json:"audioLanguage,omitempty"`
+	SubtitleLanguage string                    `json:"subtitleLanguage,omitempty"`
+	SubtitleSize     string                    `json:"subtitleSize,omitempty"`
+	SubtitleTiming   map[string]SubtitleTiming `json:"subtitleTiming,omitempty"`
 }
 
 func (r *Service) PlaybackPreferences(
@@ -28,6 +30,18 @@ func (r *Service) PlaybackPreferences(
 		return PlaybackPreferences{}, errors.Wrap(err, "resolve playback profile")
 	}
 
+	subtitleSize, err := r.subtitleSize(ctx, nicknameKey)
+	if err != nil {
+		return PlaybackPreferences{}, errors.Wrap(err, "read subtitle size")
+	}
+
+	timing, err := r.subtitleTimings(ctx, nicknameKey, torrentHash, pathHash)
+	if err != nil {
+		return PlaybackPreferences{}, errors.Wrap(err, "read subtitle timing")
+	}
+
+	preferences := PlaybackPreferences{SubtitleSize: subtitleSize, SubtitleTiming: timing}
+
 	var choice PlaybackChoice
 
 	err = r.db.QueryRowContext(ctx, `
@@ -35,14 +49,14 @@ func (r *Service) PlaybackPreferences(
         WHERE nickname_key = ? AND torrent_hash = ? AND path_hash = ?
     `, nicknameKey, torrentHash, pathHash).Scan(&choice.Audio, &choice.Subtitle)
 	if err == nil {
-		return PlaybackPreferences{Choice: &choice}, nil
+		preferences.Choice = &choice
+
+		return preferences, nil
 	}
 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return PlaybackPreferences{}, errors.Wrap(err, "read playback choice")
 	}
-
-	var preferences PlaybackPreferences
 
 	err = r.db.QueryRowContext(ctx, `
         SELECT

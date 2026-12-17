@@ -110,3 +110,43 @@ func (r *Service) WatchHistory(ctx context.Context, nickname string) ([]WatchEnt
 
 	return history, nil
 }
+
+func (r *Service) TorrentWatchProgress(ctx context.Context, nickname, hash string) (map[string]WatchProgress, error) {
+	_, nicknameKey, err := nicknameIdentity(nickname)
+	if err != nil {
+		return nil, errors.Wrap(err, "resolve history profile")
+	}
+
+	rows, err := r.db.QueryContext(ctx, `
+        SELECT path_hash, position, duration, completed, observed_at FROM watch_history
+        WHERE nickname_key = ? AND torrent_hash = ?
+    `, nicknameKey, hash)
+	if err != nil {
+		return nil, errors.Wrap(err, "query torrent watch progress")
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	progressByFile := make(map[string]WatchProgress)
+
+	for rows.Next() {
+		var (
+			pathHash string
+			progress WatchProgress
+		)
+
+		err = rows.Scan(&pathHash, &progress.Position, &progress.Duration, &progress.Completed, &progress.ObservedAt)
+		if err != nil {
+			return nil, errors.Wrap(err, "read torrent watch progress")
+		}
+
+		progressByFile[pathHash] = progress
+	}
+
+	err = rows.Err()
+	if err != nil {
+		return nil, errors.Wrap(err, "iterate torrent watch progress")
+	}
+
+	return progressByFile, nil
+}

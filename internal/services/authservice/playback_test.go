@@ -55,3 +55,41 @@ func TestPlaybackChoicesArePerProfileAndVideo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &choice, saved.Choice)
 }
+
+func TestSubtitlePreferencesStayWithProfileAndTrack(t *testing.T) {
+	t.Parallel()
+
+	const nickname = "Subtitle viewer"
+
+	ctx := t.Context()
+	service, err := New(ctx, t.TempDir(), "fixture passphrase")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+
+	_, err = service.Login(ctx, nickname, "fixture passphrase", "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpdateSubtitleSize(ctx, nickname, "largest"))
+	require.ErrorIs(t, service.UpdateSubtitleSize(ctx, nickname, "oversize"), ErrInvalidSubtitleSize)
+
+	_, err = service.db.ExecContext(ctx, `
+        INSERT INTO subtitle_timing (nickname_key, torrent_hash, path_hash, subtitle_id, calibration)
+        VALUES (?, ?, ?, ?, ?)
+    `, "subtitle viewer", "fixture torrent", "fixture video", "4", `[{"at":0,"offset":0},{"at":1980,"offset":-6}]`)
+	require.NoError(t, err)
+	require.NoError(t, service.SaveSubtitleDelay(ctx, nickname, "fixture torrent", "fixture video", "4", 1500))
+
+	prefs, err := service.PlaybackPreferences(ctx, nickname, "fixture torrent", "fixture video")
+	require.NoError(t, err)
+	require.Equal(t, "largest", prefs.SubtitleSize)
+	require.Equal(t, SubtitleTiming{DelayMs: 1500, Calibration: []SubtitleCue{{}, {At: 1980, Offset: -6}}},
+		prefs.SubtitleTiming["4"])
+
+	prefs, err = service.PlaybackPreferences(ctx, nickname, "fixture torrent", "other video")
+	require.NoError(t, err)
+	require.Equal(t, "largest", prefs.SubtitleSize)
+	require.Empty(t, prefs.SubtitleTiming)
+
+	prefs, err = service.PlaybackPreferences(ctx, "Other viewer", "fixture torrent", "fixture video")
+	require.NoError(t, err)
+	require.Equal(t, PlaybackPreferences{}, prefs)
+}

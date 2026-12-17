@@ -49,6 +49,19 @@ CREATE TABLE IF NOT EXISTS watch_history (
     PRIMARY KEY (nickname_key, torrent_hash, path_hash)
 );
 CREATE INDEX IF NOT EXISTS watch_history_recent ON watch_history (nickname_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS subtitle_preferences (
+    nickname_key TEXT PRIMARY KEY NOT NULL REFERENCES profiles(nickname_key),
+    size TEXT NOT NULL CHECK (size IN ('small', 'normal', 'large', 'largest'))
+);
+CREATE TABLE IF NOT EXISTS subtitle_timing (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    subtitle_id TEXT NOT NULL,
+    delay_ms INTEGER NOT NULL DEFAULT 0 CHECK (delay_ms BETWEEN -120000 AND 120000),
+    calibration TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash, subtitle_id)
+);
 `
 
 type Service struct {

@@ -172,3 +172,50 @@ func playbackError(err error) error {
 		return errors.Wrap(err, "serve playback")
 	}
 }
+
+func (r *Presentation) saveSubtitleDelay(c fiber.Ctx) error {
+	type subtitleDelayRequest struct {
+		Subtitle string `json:"subtitle"`
+		DelayMs  *int   `json:"delayMs"`
+	}
+
+	request, err := readAuthJSON[subtitleDelayRequest](c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if request.DelayMs == nil || *request.DelayMs < -authservice.MaxSubtitleDelay ||
+		*request.DelayMs > authservice.MaxSubtitleDelay {
+		return fiber.NewError(fiber.StatusBadRequest, "subtitle delay is out of range")
+	}
+
+	file, err := r.findTorrentFile(c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	playback, err := r.torrentorService.Playback(file)
+	if err != nil {
+		return playbackError(err)
+	}
+
+	if playback.State != torrentorservice.PlaybackReady {
+		return fiber.NewError(fiber.StatusConflict, "playback is not ready")
+	}
+
+	_, available := playbackTrackLanguage(playback.Media.Subtitles, request.Subtitle, false)
+	if !available {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid subtitle track")
+	}
+
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+
+	err = r.authService.SaveSubtitleDelay(
+		c.Context(), profile.Nickname, file.Torrent.InfoHash.String(), file.PathHash, request.Subtitle, *request.DelayMs,
+	)
+	if err != nil {
+		return authenticationFailure(c, err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}

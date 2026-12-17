@@ -55,6 +55,14 @@ func TestWatchHistoryPreservesCompletionAndLatestPosition(t *testing.T) {
 	require.Equal(t, entry.Title, history[0].Title)
 	require.True(t, history[0].Completed)
 
+	torrentProgress, err := reopened.TorrentWatchProgress(ctx, profile, entry.TorrentHash)
+	require.NoError(t, err)
+	require.Equal(t, map[string]WatchProgress{entry.PathHash: *progress}, torrentProgress)
+
+	otherProgress, err := reopened.TorrentWatchProgress(ctx, "Other viewer", entry.TorrentHash)
+	require.NoError(t, err)
+	require.Empty(t, otherProgress)
+
 	otherHistory, err := reopened.WatchHistory(ctx, "Other viewer")
 	require.NoError(t, err)
 	require.Empty(t, otherHistory)
