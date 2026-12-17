@@ -10,24 +10,37 @@
   <link rel="stylesheet" href="assets/torrentor.css">
   <link rel="stylesheet" href="assets/auth.css">
   <script type="module" src="assets/watch.js"></script>
-  <script type="module" src="assets/account.js"></script>
+  {{account_script}}
 </head>
 <body>
-  {{site_header}}
+  {{watch_header}}
 
   <main class="shell main watch-page">
-    <a class="back-link" href="{{torrent_page}}">← Torrent details</a>
+    <a class="back-link" href="{{torrent_page}}" {{account_links_hidden}}>← Torrent details</a>
     <h1>{{video_title}}</h1>
     <video {{video_attributes}} data-watch-source="{{watch_source}}" data-watch-clock="{{watch_clock}}"
-      controls autoplay playsinline></video>
+      data-torrent="{{torrent_hash}}" data-file="{{file_hash}}" controls playsinline></video>
     <div class="watch-actions">
-      <a class="button secondary" href="{{download_source}}" download>Download video</a>
+      <a class="button secondary" href="{{download_source}}" download {{account_links_hidden}}>Download video</a>
+      <button id="watch-together" class="button secondary" type="button" hidden>Watch together</button>
       <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>
       <button id="playback-settings-button" class="button secondary" type="button"
         popovertarget="playback-tracks" aria-label="Playback settings" title="Playback settings" hidden>
         <span aria-hidden="true">⚙︎</span>
       </button>
     </div>
+    <section id="watch-room" class="watch-room" aria-label="Watch together" hidden>
+      <p id="watch-room-status" class="feedback" role="status"></p>
+      <div class="watch-room-actions">
+        <label id="watch-invite" hidden>
+          <span>Invite link</span>
+          <input class="field" id="watch-invite-url" type="url" readonly>
+        </label>
+        <button id="watch-copy-invite" class="button secondary" type="button" hidden>Copy invite</button>
+        <button id="watch-end-room" class="button secondary" type="button" hidden>End room</button>
+        <button id="watch-join-playback" class="button secondary" type="button" hidden>Join playback</button>
+      </div>
+    </section>
     <p id="watch-status" class="feedback" role="status" hidden></p>
     <div id="playback-tracks" class="playback-tracks" popover role="group" aria-label="Playback settings">
       <details id="audio-control" name="playback-setting">

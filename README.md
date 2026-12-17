@@ -24,6 +24,17 @@ Forward the original path and Host header over the loopback upstream. Open the m
 The mount scopes the session cookie to the app path. Use HTTPS with secure cookies. Probe `/healthz` on the
 upstream for liveness, regardless of the mount path.
 
+For Watch Together, proxy WebSocket upgrades for the `/rooms/<room>/sync` route under the same mount.
+With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` headers as described in the
+[nginx WebSocket documentation](https://nginx.org/en/docs/http/websocket.html).
+
+## Watch Together
+
+Open a downloaded video and choose **Watch together** once the player is ready. Copy the invite link.
+Guests enter a nickname and can play that room's video. The host controls playback. Audio and subtitle
+choices are local to each viewer. The invite is valid until the host ends the room or eight hours elapse.
+Rooms are stored in memory and end when the service restarts.
+
 ## Local development
 
 Install Go 1.27 and FFmpeg. Export `TORRENTOR_ADMIN_PASSWORD` and set `TORRENTOR_SECURE_COOKIES=false`
