@@ -1,51 +1,30 @@
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  --canvas: light-dark(#f3f6f3, #111a16);
-  --surface: light-dark(#ffffff, #1a251e);
-  --surface-muted: light-dark(#f2f7f3, #222f27);
-  --ink: light-dark(#17271e, #edf5ef);
-  --muted: light-dark(#4e6256, #aabdaf);
-  --border: light-dark(#d5e0d7, #35463b);
-  --accent: light-dark(#165d46, #91ddba);
-  --accent-strong: light-dark(#104a37, #b2ebce);
-  --accent-soft: light-dark(#e2f2e8, #28443a);
-  --on-accent: light-dark(#ffffff, #10271d);
-  --danger: light-dark(#a0252e, #ffaaa9);
-  --danger-soft: light-dark(#fcebec, #442c2e);
-  --success: light-dark(#165d46, #91ddba);
-  --success-soft: light-dark(#e2f2e8, #28443a);
-  --partial: light-dark(#714219, #ffe2aa);
-  --partial-soft: light-dark(#fff0cc, #46321f);
-  --shadow: 0 0.4rem 1.6rem light-dark(#0a2c1510, #00000028);
+  --canvas: light-dark(#f3f6f3, #1d2021);
+  --surface: light-dark(#ffffff, #282828);
+  --surface-muted: light-dark(#f2f7f3, #32302f);
+  --ink: light-dark(#17271e, #fbf1c7);
+  --muted: light-dark(#4e6256, #d5c4a1);
+  --border: light-dark(#d5e0d7, #504945);
+  --accent: light-dark(#165d46, #fabd2f);
+  --accent-strong: light-dark(#104a37, #ffd05c);
+  --accent-soft: light-dark(#e2f2e8, #42371c);
+  --on-accent: light-dark(#ffffff, #1d2021);
+  --danger: light-dark(#a0252e, #f49b83);
+  --danger-soft: light-dark(#fcebec, #452b26);
+  --success: light-dark(#165d46, #b8bb26);
+  --success-soft: light-dark(#e2f2e8, #393c24);
+  --partial: light-dark(#714219, #fabd2f);
+  --partial-soft: light-dark(#fff0cc, #42371c);
+  --shadow: 0 0.4rem 1.6rem light-dark(#0a2c1510, #0003);
   background: var(--canvas);
   color: var(--ink);
   line-height: 1.5;
 }
 
 :root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
-
-[data-theme="gruvbox"] {
-  color-scheme: dark;
-  --canvas: #1d2021;
-  --surface: #282828;
-  --surface-muted: #32302f;
-  --ink: #fbf1c7;
-  --muted: #d5c4a1;
-  --border: #504945;
-  --accent: #fabd2f;
-  --accent-strong: #ffd05c;
-  --accent-soft: #42371c;
-  --on-accent: #1d2021;
-  --danger: #f49b83;
-  --danger-soft: #452b26;
-  --success: #b8bb26;
-  --success-soft: #393c24;
-  --partial: #fabd2f;
-  --partial-soft: #42371c;
-  --shadow: 0 0.4rem 1.6rem #0003;
-}
+:root[data-theme="gruvbox"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
