@@ -1,5 +1,14 @@
 @README.md
 
+## Agent workflow
+
+- Make all repository changes on the `dev-agent` branch. Switch to it before editing. Create it if it does not exist.
+- After each completed change, run the relevant checks and commit that change on `dev-agent`.
+- Open a pull request against the default branch when a batch of changes is ready. Reuse an existing open pull
+  request for `dev-agent` and push the branch to update it.
+- After opening or updating the pull request, self-review the branch against its base using the review rules.
+  Report findings and propose fixes. Keep the review itself read-only.
+
 ## Request idempotency
 
 All endpoints must be idempotent with respect to business effects. Retrying a request must not create duplicate

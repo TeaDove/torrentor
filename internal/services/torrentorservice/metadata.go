@@ -2,6 +2,7 @@ package torrentorservice
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -20,14 +21,20 @@ func (r *Service) metadataPath(infoHash metainfo.Hash) string {
 }
 
 func (r *Service) storeMetadata(ctx context.Context, infoHash metainfo.Hash, metadata metainfo.MetaInfo) error {
-	file, err := os.CreateTemp(r.metadataDir, ".pending-")
+	err := writeMetadataFile(ctx, r.metadataPath(infoHash), metadata.Write)
+
+	return errors.Wrap(err, "store torrent metadata")
+}
+
+func writeMetadataFile(ctx context.Context, path string, write func(io.Writer) error) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if err != nil {
 		return errors.Wrap(err, "create metadata file")
 	}
 
 	defer removeMetadataTempFile(ctx, file.Name())
 
-	writeErr := metadata.Write(file)
+	writeErr := write(file)
 	closeErr := file.Close()
 
 	err = errors.Join(writeErr, closeErr)
@@ -35,7 +42,7 @@ func (r *Service) storeMetadata(ctx context.Context, infoHash metainfo.Hash, met
 		return errors.Wrap(err, "write metadata")
 	}
 
-	err = os.Rename(file.Name(), r.metadataPath(infoHash))
+	err = os.Rename(file.Name(), path)
 	if err != nil {
 		return errors.Wrap(err, "publish metadata")
 	}

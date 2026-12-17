@@ -20,8 +20,11 @@ type TorrentEntity struct {
 
 	Size convutils.Byte `json:"size"`
 
-	InfoHash  metainfo.Hash `json:"infoHash"`
-	Completed bool          `json:"completed"`
+	InfoHash       metainfo.Hash    `json:"infoHash"`
+	Completed      bool             `json:"completed"`
+	Paused         bool             `json:"paused"`
+	DownloadPaused bool             `json:"downloadPaused"`
+	Progress       DownloadProgress `json:"progress"`
 
 	Meta Meta `json:"meta,omitempty"`
 

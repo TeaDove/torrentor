@@ -24,6 +24,7 @@ type Service struct {
 
 	hashToTorrent   map[metainfo.Hash]*activeDownload
 	hashToTorrentMu sync.RWMutex
+	controls        downloadControls
 	torrentOpsMu    sync.Mutex
 	torrentOps      map[metainfo.Hash]chan struct{}
 	pendingOps      sync.WaitGroup
@@ -69,6 +70,11 @@ func NewService(
 		return nil, errors.Wrap(err, "create torrent metadata directory")
 	}
 
+	err = r.loadDownloadControls()
+	if err != nil {
+		return nil, errors.Wrap(err, "initialize download controls")
+	}
+
 	monitorContext, stopMonitors := context.WithCancel(ctx)
 	r.monitorContext = monitorContext
 	r.stopMonitors = stopMonitors
@@ -90,6 +96,8 @@ func NewService(
 
 		return nil, errors.Wrap(err, "failed to schedule job")
 	}
+
+	r.monitors.Go(func() { r.monitorProgress(monitorContext) })
 
 	return r, nil
 }

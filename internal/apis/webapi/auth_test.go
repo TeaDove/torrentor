@@ -44,6 +44,14 @@ func TestAccessRequiresSession(t *testing.T) {
 		{name: "file", path: "/api" + torrent + "/files/file", method: http.MethodGet, status: http.StatusUnauthorized},
 		{name: "profile", path: "/api/session", method: http.MethodGet, status: http.StatusUnauthorized},
 		{name: "settings", path: "/api/settings", method: http.MethodPut, status: http.StatusUnauthorized},
+		{name: "pause all", path: "/api/downloads/pause", method: http.MethodPut, status: http.StatusUnauthorized},
+		{name: "pause torrent", path: "/api" + torrent + "/pause", method: http.MethodPut, status: http.StatusUnauthorized},
+		{
+			name:   "file priority",
+			path:   "/api" + torrent + "/files/file/priority",
+			method: http.MethodPut,
+			status: http.StatusUnauthorized,
+		},
 	}
 
 	for _, testCase := range testCases {
