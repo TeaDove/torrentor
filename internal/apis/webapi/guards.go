@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"html"
 	"net/url"
 	"strings"
 
@@ -35,7 +36,7 @@ func (r *Presentation) requirePage(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusPermanentRedirect).To(baseURL)
 	}
 
-	_, err := r.authService.SessionProfile(c.Context(), c.Cookies(r.sessionCookieName()))
+	profile, err := r.authService.SessionProfile(c.Context(), c.Cookies(r.sessionCookieName()))
 	if errors.Is(err, authservice.ErrInvalidSession) {
 		destination := baseURL + loginPath
 
@@ -52,7 +53,18 @@ func (r *Presentation) requirePage(c fiber.Ctx) error {
 		return authenticationFailure(c, err)
 	}
 
+	fiber.Locals(c, sessionProfileKey{}, profile)
+
 	return c.Next()
+}
+
+func pageThemeAttribute(c fiber.Ctx) string {
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+	if profile.Theme == "" || profile.Theme == "system" {
+		return ""
+	}
+
+	return " data-theme=\"" + html.EscapeString(profile.Theme) + "\""
 }
 
 func (r *Presentation) requireMutationOrigin(c fiber.Ctx) error {

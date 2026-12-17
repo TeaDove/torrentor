@@ -104,6 +104,11 @@ func New(ctx context.Context, dataDir, password string) (*Service, error) {
 		return nil, errors.Wrap(errors.Join(err, db.Close()), "initialize authentication database")
 	}
 
+	err = upgradeProfileTheme(ctx, db)
+	if err != nil {
+		return nil, errors.Wrap(errors.Join(err, db.Close()), "upgrade authentication database")
+	}
+
 	return &Service{db: db, password: sha256.Sum256([]byte(password))}, nil
 }
 

@@ -74,6 +74,11 @@ function progressMeter(progress, label) {
   return meter;
 }
 
+function appendProgress(container, progress, label, completed) {
+  container.append(progressMeter(progress, label));
+  container.append(node("span", completed ? progressPercent(progress) : progressText(progress), "progress-details"));
+}
+
 function autoRefresh(load) {
   let loading = false;
   let queued = false;
@@ -178,13 +183,16 @@ function torrentRow(torrent) {
     state.append(node("span", progressPercent(torrent.progress), "torrent-percent"));
   }
 
+  const transfer = node("td", undefined, "wide-column");
+  appendProgress(transfer, torrent.progress, link.textContent + " download progress", torrent.completed);
+
   const created = node("time", date(torrent.createdAt, false));
   created.dateTime = torrent.createdAt;
   const dateCell = node("td");
   dateCell.append(created);
 
   const row = node("tr");
-  row.append(name, state, node("td", bytes(torrent.size)), dateCell);
+  row.append(name, state, node("td", bytes(torrent.size)), transfer, dateCell);
   return row;
 }
 
@@ -199,6 +207,7 @@ function startList() {
     name: (torrent) => torrent.name || torrent.infoHash,
     status: torrentStatus,
     size: (torrent) => torrent.size,
+    progress: (torrent) => percent(torrent.progress),
     created: (torrent) => Date.parse(torrent.createdAt) || 0,
   }, "name", 1, render);
 
@@ -366,14 +375,17 @@ function addFact(facts, label, value, className) {
 
 function renderFacts(torrent) {
   const facts = byId("torrent-info");
+  const badge = byId("torrent-summary-status");
+  badge.textContent = torrentStatus(torrent);
+  badge.classList.toggle("completed", torrent.completed);
+
+  const progress = byId("torrent-progress");
+  progress.replaceChildren();
+  appendProgress(progress, torrent.progress, "Torrent download progress", torrent.completed);
+
   facts.replaceChildren();
-  addFact(facts, "Status", torrentStatus(torrent));
-  addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Size", bytes(torrent.size));
-  const progress = node("div");
-  progress.append(progressMeter(torrent.progress, "Torrent download progress"), node("p", progressText(torrent.progress),
-    "progress-details"));
-  addFact(facts, "Progress", progress, "info-hash");
+  addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Added", date(torrent.createdAt));
   addFact(facts, "Info hash", torrent.infoHash, "info-hash");
   if (!torrent.meta) return;
@@ -412,13 +424,22 @@ function fileRow(file, torrent, setPriority) {
   if (file.path?.includes("/")) name.append(node("div", folder, "file-info"));
   if (file.mimetype) name.append(node("div", file.mimetype, "file-info"));
 
+  const video = file.mimetype?.startsWith("video/");
+  const history = torrent.watchProgress?.[file.pathHash];
+  const viewing = node("td", undefined, "wide-column");
+  viewing.append(video ? fileWatchBadge(history) : "—");
+  if (video) {
+    const mobileBadge = fileWatchBadge(history);
+    mobileBadge.classList.add("narrow-viewing");
+    name.append(mobileBadge);
+  }
+
   const progress = node("td");
-  progress.append(progressMeter(file.progress, file.name + " download progress"));
-  progress.append(node("span", progressText(file.progress), "progress-details"));
-  if (file.mimetype?.startsWith("video/")) progress.append(fileWatchBadge(torrent.watchProgress?.[file.pathHash]));
+  if (!file.completed) progress.append(node("div", fileStatus(file, torrent), "file-info"));
+  appendProgress(progress, file.progress, file.name + " download progress", file.completed);
 
   const actionsCell = node("td");
-  row.append(name, node("td", fileStatus(file, torrent)), node("td", bytes(file.size)), progress, actionsCell);
+  row.append(name, node("td", bytes(file.size)), viewing, progress, actionsCell);
 
   if (!/^[A-Za-z0-9_-]+={0,2}$/.test(file.pathHash ?? "")) return row;
 
@@ -441,31 +462,33 @@ function fileRow(file, torrent, setPriority) {
     download.href = url;
     download.download = file.name;
     download.id = "download-" + file.pathHash;
-    actions.append(download);
 
-    if (file.mimetype?.startsWith("video/")) {
-      const play = node("a", "Watch", "button primary");
+    if (video) {
+      const resume = history && !history.completed;
+      const play = node("a", resume ? "Resume" : "Watch", resume ? "button primary" : "button secondary");
       play.href = appURL(torrentURL(torrent.infoHash) + "/watch/" + file.pathHash);
       play.target = "_blank";
       play.rel = "noopener";
       play.id = "watch-" + file.pathHash;
       actions.append(play);
     }
+    actions.append(download);
   }
   actionsCell.append(actions);
   return row;
 }
 
-function renderDetail(torrent, files, setPriority) {
+function renderDetail(torrent, files, fileCount, setPriority) {
   const name = torrent.name || torrent.infoHash;
   const list = byId("files");
   const focused = list.contains(document.activeElement) ? document.activeElement.id : "";
 
   document.title = name + " · Torrentor";
   byId("torrent-name").textContent = name;
-  byId("files-heading").textContent = "Files (" + files.length + ")";
-  byId("files-empty").hidden = files.length > 0;
+  byId("files-heading").textContent = "Files (" + fileCount + ")";
   byId("file-table-region").hidden = files.length === 0;
+  const emptyFiles = fileCount ? "No files match your search." : "No files found.";
+  status(byId("files-empty"), files.length ? "" : emptyFiles);
   byId("pause-torrent").textContent = torrent.paused ? "Resume download" : "Pause download";
   byId("pause-torrent-seeding").textContent = torrent.seedingPaused ? "Resume seeding" : "Pause seeding";
 
@@ -520,19 +543,27 @@ function startDetail(encodedHash) {
   const pause = byId("pause-torrent");
   const pauseSeeding = byId("pause-torrent-seeding");
   const deleteButton = byId("delete-torrent");
+  const search = byId("file-search");
   let torrent;
   let busy = false;
   let revision = 0;
   const sort = setupTableSort(byId("files").closest("table"), {
     name: (file) => file.name || file.path,
-    status: (file) => fileStatus(file, torrent),
     size: (file) => file.size,
+    viewing: (file) => {
+      if (!file.mimetype?.startsWith("video/")) return 0;
+      const history = torrent.watchProgress?.[file.pathHash];
+      return history?.completed ? 3 : history ? 2 : 1;
+    },
     progress: (file) => percent(file.progress),
   }, "name", 1, render);
 
   function render() {
     if (!torrent) return;
-    renderDetail(torrent, sort(Object.values(torrent.filePathMap ?? {})), setPriority);
+    const files = Object.values(torrent.filePathMap ?? {});
+    const term = search.value.trim().toLowerCase();
+    const matching = files.filter((file) => (file.path || file.name).toLowerCase().includes(term));
+    renderDetail(torrent, sort(matching), files.length, setPriority);
     disableActions(busy);
   }
 
@@ -590,6 +621,7 @@ function startDetail(encodedHash) {
     return change(() => updateBoolean(path + "/priority", { priority }), "Could not change file priority.");
   }
 
+  search.addEventListener("input", render);
   pause.addEventListener("click", () => void change(
     () => updateBoolean(torrentURL(torrent.infoHash) + "/pause", { paused: !torrent.paused }),
     "Could not change the download pause.",
@@ -672,5 +704,6 @@ if (page === "history") {
   startDetail(infoHash);
 } else {
   byId("home").hidden = false;
+  byId("library-link").setAttribute("aria-current", "page");
   startHome();
 }

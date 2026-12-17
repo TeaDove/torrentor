@@ -26,12 +26,22 @@
   gap: .375rem;
 }
 
-#account-tools,
 .preferences-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .5rem;
+}
+
+#account-avatar {
+  display: grid;
+  inline-size: 1.85rem;
+  block-size: 1.85rem;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 700;
 }
 
 #account-nickname {
@@ -70,14 +80,9 @@
   gap: .5rem;
 }
 
-@media (max-width: 36rem) {
-  .site-toolbar:has(#account-tools:not([hidden])) {
-    flex-direction: column;
-    align-items: stretch;
-    padding-block: .625rem;
-  }
-
-  #account-nickname {
-    flex: 1 1 3rem;
-  }
+@media (max-width: 41.99rem) {
+  #account-tools { gap: 0.2rem; }
+  #account-tools .button { padding-inline: 0.35rem; }
+  #account-avatar { display: none; }
+  #account-nickname { max-width: 8ch; }
 }

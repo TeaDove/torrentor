@@ -16,7 +16,7 @@ const maxNicknameLength = 40
 
 var (
 	ErrInvalidNickname    = errors.New("nickname must use 1–40 letters, numbers, spaces, dots, underscores or hyphens")
-	ErrInvalidPreferences = errors.New("choose system, light or dark for the theme")
+	ErrInvalidPreferences = errors.New("choose system, light, dark or Gruvbox for the theme")
 )
 
 type Preferences struct {
@@ -67,7 +67,7 @@ func scanProfile(row *sql.Row) (Profile, error) {
 
 func (r *Service) UpdatePreferences(ctx context.Context, nickname string, preferences Preferences) (Profile, error) {
 	switch preferences.Theme {
-	case "system", "light", "dark":
+	case "system", "light", "dark", "gruvbox":
 	default:
 		return Profile{}, ErrInvalidPreferences
 	}

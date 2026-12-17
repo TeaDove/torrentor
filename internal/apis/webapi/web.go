@@ -141,7 +141,7 @@ func sendHTML(c fiber.Ctx, document string) error {
 	c.Set(fiber.HeaderCacheControl, noStore)
 	c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 
-	return c.SendString(document)
+	return c.SendString(strings.Replace(document, "{{theme_attribute}}", pageThemeAttribute(c), 1))
 }
 
 func serveWebScript(body string) fiber.Handler {

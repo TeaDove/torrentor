@@ -4,19 +4,19 @@
         <span class="brand-mark" aria-hidden="true"></span>
         Torrentor
       </a>
-      <div class="site-toolbar-actions">
-        <div id="account-tools" hidden></div>
-        <nav class="site-nav" aria-label="Library">
-          <a id="history-link" class="button secondary" href="history">Watch history</a>
-        </nav>
-      </div>
+      <nav class="site-nav" aria-label="Library">
+        <a id="library-link" href="./">Torrents</a>
+        <a id="history-link" href="history">Watch history</a>
+      </nav>
+      <div id="account-tools" hidden></div>
     </div>
   </header>
 
   <template id="account-template">
+    <span id="account-avatar" aria-hidden="true"></span>
     <span id="account-nickname"></span>
-    <button id="open-preferences" class="button secondary" type="button">Settings</button>
-    <button id="sign-out" class="button secondary" type="button">Sign out</button>
+    <button id="open-preferences" class="button quiet" type="button">Settings</button>
+    <button id="sign-out" class="button quiet" type="button">Sign out</button>
     <p id="account-status" class="feedback" role="status" hidden></p>
     <dialog id="preferences" aria-labelledby="preferences-title">
       <form id="preferences-form" class="preferences-form">
@@ -27,6 +27,7 @@
             <option value="system">System</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
+            <option value="gruvbox">Gruvbox</option>
           </select>
         </div>
         <label class="preferences-check" for="show-service-stats">
