@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="{{base_href}}">
+  <title>Sign in · Torrentor</title>
+  <link rel="stylesheet" href="assets/torrentor.css">
+  <link rel="stylesheet" href="assets/auth.css">
+  <script type="module" src="assets/login.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell site-toolbar">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Torrentor
+      </a>
+    </div>
+  </header>
+  <main class="shell login-shell">
+    <section class="panel login-panel" aria-labelledby="login-title">
+      <h1 id="login-title">Sign in</h1>
+      <form id="login-form" class="auth-form" method="post" action="api/login">
+        <div class="auth-field">
+          <label for="nickname">Nickname</label>
+          <input class="field" id="nickname" name="nickname" autocomplete="username" maxlength="40" required>
+        </div>
+        <div class="auth-field">
+          <label for="password">Shared password</label>
+          <input class="field" id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="button primary" type="submit">Sign in</button>
+        <p id="login-status" class="feedback" role="status" hidden></p>
+      </form>
+      <noscript>Enable JavaScript to sign in.</noscript>
+    </section>
+  </main>
+</body>
+</html>

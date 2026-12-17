@@ -1,17 +1,20 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <base href="{{base_href}}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Torrentor</title>
-  <link rel="stylesheet" href="/assets/torrentor.css">
-  <script type="module" src="/assets/torrentor.js"></script>
+  <link rel="stylesheet" href="assets/torrentor.css">
+  <link rel="stylesheet" href="assets/auth.css">
+  <script type="module" src="assets/torrentor.js"></script>
+  <script type="module" src="assets/account.js"></script>
 </head>
 <body>
   <header class="site-header">
     <div class="shell site-toolbar">
-      <a class="brand" href="/">
+      <a class="brand" href="./">
         <span class="brand-mark" aria-hidden="true"></span>
         Torrentor
       </a>
@@ -69,7 +72,7 @@
     </section>
 
     <section id="detail" hidden>
-      <a class="back-link" href="/">← All torrents</a>
+      <a class="back-link" href="./">← All torrents</a>
       <div class="page-heading">
         <h1 id="torrent-name">Torrent details</h1>
         <button id="refresh-detail" type="button" class="button secondary">Refresh</button>
@@ -111,5 +114,33 @@
       <video id="video" controls preload="metadata" playsinline></video>
     </div>
   </dialog>
+  <template id="account-template">
+    <span id="account-nickname"></span>
+    <button id="open-preferences" class="button secondary" type="button">Settings</button>
+    <button id="sign-out" class="button secondary" type="button">Sign out</button>
+    <p id="account-status" class="feedback" role="status" hidden></p>
+    <dialog id="preferences" aria-labelledby="preferences-title">
+      <form id="preferences-form" class="preferences-form">
+        <h2 id="preferences-title">Settings</h2>
+        <div class="auth-field">
+          <label for="theme">Appearance</label>
+          <select class="field" id="theme" name="theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <label class="preferences-check" for="show-service-stats">
+          <input id="show-service-stats" name="show-service-stats" type="checkbox">
+          Show service statistics
+        </label>
+        <p id="preferences-status" class="feedback" role="status" hidden></p>
+        <div class="preferences-actions">
+          <button id="close-preferences" class="button secondary" type="button">Cancel</button>
+          <button id="save-preferences" class="button primary" type="submit">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+  </template>
 </body>
 </html>

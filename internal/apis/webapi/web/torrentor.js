@@ -1,3 +1,5 @@
+import { appURL, currentRoute, goToLogin } from "./paths.js";
+
 const byId = (id) => document.getElementById(id);
 
 function node(tag, value, className) {
@@ -37,11 +39,12 @@ function torrentURL(infoHash) {
 }
 
 function apiURL(path) {
-  return "/api" + path;
+  return appURL("api" + path);
 }
 
 async function request(path, options) {
   const response = await fetch(apiURL(path), options);
+  if (response.status === 401) goToLogin();
   if (!response.ok) throw new Error("Request failed (HTTP " + response.status + ").");
   return response;
 }
@@ -59,7 +62,7 @@ function confirmDeletion(torrent, onConfirm) {
 function torrentRow(torrent, pending, remove) {
   const name = torrent.name || torrent.infoHash;
   const link = node("a", name, "torrent-label");
-  link.href = torrentURL(torrent.infoHash);
+  link.href = appURL(torrentURL(torrent.infoHash));
 
   const facts = [bytes(torrent.size), "Added " + date(torrent.createdAt, false)];
   const description = node("div", undefined, "torrent-description");
@@ -418,7 +421,7 @@ function startDetail(encodedHash) {
   void load();
 }
 
-const infoHash = location.pathname.split("/").filter(Boolean)[1];
+const infoHash = currentRoute().split("/").filter(Boolean)[1];
 if (infoHash) {
   byId("detail").hidden = false;
   startDetail(infoHash);

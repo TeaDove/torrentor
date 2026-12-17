@@ -4,17 +4,28 @@ Torrentor downloads torrents and serves their files through a browser interface 
 
 ## Run Torrentor
 
-Run `docker compose up --build` from the repository root. Compose builds and starts Torrentor with FFmpeg
-included. Open the published loopback address in a browser. Compose uses port 8080 by default. Set
-`TORRENTOR_HTTP_PORT` to change the host port.
+Set `TORRENTOR_ADMIN_PASSWORD` in a private environment file outside the repository. For HTTPS deployments,
+keep `TORRENTOR_SECURE_COOKIES=true`. Set `TORRENTOR_SECURE_COOKIES=false` for direct local HTTP use only.
 
-The `torrentor-data` volume keeps both downloaded files and unpacked media across container replacements.
-Run `docker compose down` to stop the service and keep the volume.
+From the repository root, run `docker compose --env-file "$TORRENTOR_ENV_FILE" up --build` with
+`TORRENTOR_ENV_FILE` set to the private file path. Compose uses loopback port 8080 by default. Set
+`TORRENTOR_HTTP_PORT` to change the host port. Sign in with a nickname and the shared password. All signed-in
+users have admin access. Nicknames are case-insensitive and identify saved preferences. Anyone with the shared
+password can reuse a nickname. Sessions last seven days and are accepted only while the password that issued
+them is configured.
+
+The `torrentor-data` volume keeps downloads, unpacked media and the SQLite profile and session database
+across container replacements. Run `docker compose down` to stop the service and keep the volume.
+
+## Reverse proxy
+
+For a path-based mount, set `TORRENTOR_BASE_PATH` to a single lowercase path segment, such as `/torrentor`.
+Forward the original path and Host header over the loopback upstream. Open the mount with a trailing slash.
+The mount scopes the session cookie to the app path. Use HTTPS with secure cookies. Probe `/healthz` on the
+upstream for liveness, regardless of the mount path.
 
 ## Local development
 
-Install Go 1.27 and FFmpeg. Create `data/torrent` with `mkdir -p data/torrent` and run `go run .`. The app creates
-its unpack directory at startup. Set `TORRENTOR_DATA_DIR`, `TORRENTOR_UNPACK_DATA_DIR`, or `TORRENTOR_URL` to
-override the local defaults.
-
-The Go binary includes the interface. It serves the web page at `/` and the API under `/api/`.
+Install Go 1.27 and FFmpeg. Export `TORRENTOR_ADMIN_PASSWORD` and set `TORRENTOR_SECURE_COOKIES=false`
+for local HTTP. Run `go run .`. Set `TORRENTOR_DATA_DIR`, `TORRENTOR_UNPACK_DATA_DIR` or `TORRENTOR_URL`
+to override local defaults. The Go binary includes the browser interface served at `/` by default.
