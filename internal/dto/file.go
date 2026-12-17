@@ -22,7 +22,10 @@ type FileEntity struct {
 	Mimetype string         `json:"mimetype,omitempty"`
 	Size     convutils.Byte `json:"size"`
 
-	Completed bool `json:"completed"`
+	Completed bool             `json:"completed"`
+	Progress  DownloadProgress `json:"progress"`
+	Priority  bool             `json:"priority"`
+	Queued    bool             `json:"queued"`
 
 	Meta    Metadata       `json:"meta,omitempty"`
 	Obj     *torrent.File  `json:"-"`

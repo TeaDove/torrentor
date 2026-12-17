@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/cockroachdb/errors"
@@ -17,6 +18,10 @@ type activeDownload struct {
 	entity *dto.TorrentEntity
 	stop   func()
 	done   <-chan struct{}
+
+	removing     bool
+	prioritizing bool
+	sampledAt    time.Time
 }
 
 func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
@@ -85,7 +90,7 @@ func (r *Service) DeleteTorrentByInfoHash(ctx context.Context, infoHash metainfo
 		return false, errors.Wrap(err, "record torrent deletion")
 	}
 
-	err = r.finishDeletion(infoHash)
+	err = r.finishDeletion(ctx, infoHash)
 	if err != nil {
 		return false, errors.Wrap(err, "finish torrent deletion")
 	}
@@ -100,10 +105,17 @@ func (r *Service) activeTorrent(infoHash metainfo.Hash) *activeDownload {
 	return r.hashToTorrent[infoHash]
 }
 
-func (r *Service) finishDeletion(infoHash metainfo.Hash) error {
-	download := r.activeTorrent(infoHash)
+func (r *Service) finishDeletion(ctx context.Context, infoHash metainfo.Hash) error {
+	r.hashToTorrentMu.Lock()
+	download := r.hashToTorrent[infoHash]
+
 	if download != nil {
+		download.removing = true
 		download.stop()
+	}
+	r.hashToTorrentMu.Unlock()
+
+	if download != nil {
 		<-download.done
 
 		download.entity.Obj.Drop()
@@ -114,14 +126,23 @@ func (r *Service) finishDeletion(infoHash metainfo.Hash) error {
 		return errors.Wrap(err, "remove torrent data")
 	}
 
+	r.hashToTorrentMu.Lock()
+	defer r.hashToTorrentMu.Unlock()
+
+	_, hasControl := r.controls.Torrents[infoHash.String()]
+	if hasControl {
+		err = r.saveTorrentControl(ctx, infoHash, torrentControl{})
+		if err != nil {
+			return errors.Wrap(err, "clear deleted torrent control")
+		}
+	}
+
 	err = os.Remove(r.deletionPath(infoHash))
 	if err != nil {
 		return errors.Wrap(err, "clear torrent deletion record")
 	}
 
-	r.hashToTorrentMu.Lock()
 	delete(r.hashToTorrent, infoHash)
-	r.hashToTorrentMu.Unlock()
 
 	return nil
 }

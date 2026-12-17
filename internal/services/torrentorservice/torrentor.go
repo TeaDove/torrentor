@@ -114,15 +114,15 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 
 	entity.CreatedAt = createdAt
 
-	torrentObj.DownloadAll()
-
 	monitorContext, stop := context.WithCancel(r.monitorContext)
 	done := make(chan struct{})
 
-	snapshot := snapshotTorrent(entity)
+	download := &activeDownload{entity: entity, stop: stop, done: done}
 
 	r.hashToTorrentMu.Lock()
-	r.hashToTorrent[entity.InfoHash] = &activeDownload{entity: entity, stop: stop, done: done}
+	download.applyControl(r.controls.Paused, r.controls.Torrents[entity.InfoHash.String()])
+	r.hashToTorrent[entity.InfoHash] = download
+	snapshot := snapshotTorrent(entity)
 	r.hashToTorrentMu.Unlock()
 
 	r.monitors.Go(func() {
@@ -136,10 +136,11 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 }
 
 type ServiceStats struct {
-	StartedAt     time.Time `json:"startedAt"`
-	TorrentsCount int       `json:"torrentsCount"`
-	FilesCount    int       `json:"filesCount"`
-	TotalSize     string    `json:"totalSize"`
+	StartedAt       time.Time `json:"startedAt"`
+	TorrentsCount   int       `json:"torrentsCount"`
+	FilesCount      int       `json:"filesCount"`
+	TotalSize       string    `json:"totalSize"`
+	DownloadsPaused bool      `json:"downloadsPaused"`
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
@@ -147,8 +148,9 @@ func (r *Service) makeTorrentStats() ServiceStats {
 	defer r.hashToTorrentMu.RUnlock()
 
 	stats := ServiceStats{
-		StartedAt:     r.startedAt,
-		TorrentsCount: len(r.hashToTorrent),
+		StartedAt:       r.startedAt,
+		TorrentsCount:   len(r.hashToTorrent),
+		DownloadsPaused: r.controls.Paused,
 	}
 
 	var size convutils.Byte

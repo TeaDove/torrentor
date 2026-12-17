@@ -106,7 +106,7 @@ func (r *Service) restoreTorrent(ctx context.Context, infoHash metainfo.Hash) er
 	}
 
 	if pending {
-		return errors.Wrap(r.finishDeletion(infoHash), "retry pending deletion")
+		return errors.Wrap(r.finishDeletion(ctx, infoHash), "retry pending deletion")
 	}
 
 	if r.activeTorrent(infoHash) != nil {

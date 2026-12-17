@@ -49,6 +49,14 @@ func makeLocalMagnet(t *testing.T) (string, func()) {
 	err = info.BuildFromFilePath(path)
 	require.NoError(t, err)
 
+	magnet, _, stop := seedLocalFixture(t, config, info)
+
+	return magnet, stop
+}
+
+func seedLocalFixture(t *testing.T, config *torrent.ClientConfig, info metainfo.Info) (string, net.Addr, func()) {
+	t.Helper()
+
 	infoBytes, err := bencode.Marshal(info)
 	require.NoError(t, err)
 
@@ -77,7 +85,7 @@ func makeLocalMagnet(t *testing.T) (string, func()) {
 
 	magnet.Params.Set("x.pe", addresses[0].String())
 
-	return magnet.String(), stop
+	return magnet.String(), addresses[0], stop
 }
 
 func newTestService(t *testing.T, dataDir, unpackDir string) (*Service, func()) {
