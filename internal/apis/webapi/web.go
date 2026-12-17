@@ -18,6 +18,18 @@ var loginHTML string
 //go:embed web/watch.html
 var watchHTML string
 
+//go:embed web/watch.js
+var watchScript string
+
+//go:embed web/vendor/hls.min.js
+var hlsScript string
+
+//go:embed web/vendor/hls.LICENSE
+var hlsLicense string
+
+//go:embed web/vendor/hls.APACHE-2.0
+var apacheLicense string
+
 //go:embed web/torrentor.css
 var stylesheet string
 
@@ -49,6 +61,9 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/login.js", serveWebScript(loginScript))
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
+	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/hls.min.js", serveWebScript(hlsScript))
+	site.Get("/assets/hls.LICENSE", serveWebAsset("text/plain; charset=utf-8", hlsLicense+"\n"+apacheLicense))
 }
 
 func (r *Presentation) serveHTML(document string) fiber.Handler {
@@ -74,14 +89,30 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 	}
 
 	detail := "torrents/" + file.Torrent.InfoHash.String()
+	mediaSource := "api/" + detail + "/files/" + file.PathHash
+	videoSource, playbackSource := mediaSource, ""
+
+	if file.IsMatroskaVideo() {
+		videoSource, playbackSource = "", mediaSource+"/playback"
+	}
+
 	document := strings.NewReplacer(
 		"{{base_href}}", html.EscapeString(r.basePath+"/"),
 		"{{video_title}}", html.EscapeString(file.Name),
-		"{{video_source}}", html.EscapeString("api/"+detail+"/files/"+file.PathHash),
+		"{{download_source}}", html.EscapeString(mediaSource),
+		"{{video_attributes}}", watchVideoAttributes(videoSource, playbackSource),
 		"{{torrent_page}}", html.EscapeString(detail),
 	).Replace(watchHTML)
 
 	return sendHTML(c, document)
+}
+
+func watchVideoAttributes(videoSource, playbackSource string) string {
+	if playbackSource == "" {
+		return "src=\"" + html.EscapeString(videoSource) + "\""
+	}
+
+	return "data-playback=\"" + html.EscapeString(playbackSource) + "\""
 }
 
 func sendHTML(c fiber.Ctx, document string) error {

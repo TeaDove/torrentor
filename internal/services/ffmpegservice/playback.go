@@ -1,0 +1,200 @@
+package ffmpegservice
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cockroachdb/errors"
+	"github.com/rs/zerolog"
+	ffmpeg "github.com/u2takey/ffmpeg-go"
+	"golang.org/x/text/language"
+
+	"github.com/teadove/torrentor/internal/dto"
+)
+
+const (
+	videoPlaylist   = "video.m3u8"
+	streamMapOption = "map"
+)
+
+func (r *Service) PreparePlayback(ctx context.Context, source, directory string) (dto.PlaybackMedia, error) {
+	metadata, err := r.ExportMetadata(ctx, source)
+	if err != nil {
+		return dto.PlaybackMedia{}, errors.Wrap(err, "probe playback source")
+	}
+
+	video, audio, subtitles := playbackStreams(metadata.Streams)
+	if video == nil {
+		return dto.PlaybackMedia{}, errors.New("video stream not found")
+	}
+
+	err = r.segmentPlayback(ctx, source, directory, *video, audio)
+	if err != nil {
+		return dto.PlaybackMedia{}, errors.Wrap(err, "segment playback streams")
+	}
+
+	tracks := make([]dto.MediaTrack, 0, len(audio))
+	hasDefault := slices.ContainsFunc(audio, func(stream dto.Stream) bool { return stream.Disposition.Default != 0 })
+
+	for index, stream := range audio {
+		track := describeTrack(stream)
+		track.Default = stream.Disposition.Default != 0 || (index == 0 && !hasDefault)
+		tracks = append(tracks, track)
+	}
+
+	err = writeMasterPlaylist(directory, tracks)
+	if err != nil {
+		return dto.PlaybackMedia{}, errors.Wrap(err, "create playback master")
+	}
+
+	return dto.PlaybackMedia{
+		Audio:     tracks,
+		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, subtitles),
+	}, nil
+}
+
+func playbackStreams(streams []dto.Stream) (*dto.Stream, []dto.Stream, []dto.Stream) {
+	var video *dto.Stream
+
+	audio := make([]dto.Stream, 0)
+	subtitles := make([]dto.Stream, 0)
+
+	for _, stream := range streams {
+		switch stream.CodecType {
+		case dto.CodecTypeVideo:
+			if stream.Disposition.AttachedPic == 0 && (video == nil || stream.Disposition.Default > video.Disposition.Default) {
+				video = new(stream)
+			}
+		case dto.CodecTypeAudio:
+			audio = append(audio, stream)
+		case dto.CodecTypeSubtitle:
+			subtitles = append(subtitles, stream)
+		}
+	}
+
+	return video, audio, subtitles
+}
+
+func (*Service) segmentPlayback(
+	ctx context.Context,
+	source, directory string,
+	video dto.Stream,
+	audio []dto.Stream,
+) error {
+	mapping := []string{inputStreamID(video)}
+	variants := make([]string, 0, len(audio)+1)
+
+	for index, stream := range audio {
+		mapping = append(mapping, inputStreamID(stream))
+		variants = append(variants, fmt.Sprintf("a:%d,agroup:sound,name:audio-%d", index, stream.Index))
+	}
+
+	videoVariant := "v:0,name:video"
+	options := ffmpeg.KwArgs{
+		"f": "hls", "hls_time": 4, "hls_playlist_type": "vod", "hls_segment_type": "fmp4",
+		"hls_fmp4_init_filename": "init-%v.mp4", "hls_segment_filename": "segment-%v-%06d.m4s",
+		streamMapOption: mapping,
+	}
+
+	if len(audio) > 0 {
+		videoVariant += ",agroup:sound"
+
+		maps.Copy(options, ffmpeg.KwArgs{"c:a": "aac", "profile:a": "aac_low", "ac": 2, "b:a": "160k"})
+	}
+
+	variants = append(variants, videoVariant)
+	options["var_stream_map"] = strings.Join(variants, " ")
+
+	if video.CodecName == "h264" && video.PixelFormat == "yuv420p" {
+		options["c:v"] = "copy"
+	} else {
+		maps.Copy(options, ffmpeg.KwArgs{
+			"c:v": "libx264", "pix_fmt": "yuv420p", "preset": "veryfast", "crf": 22, "threads:v": 2,
+			"vf": "pad=ceil(iw/2)*2:ceil(ih/2)*2", "force_key_frames": "expr:gte(t,n_forced*4)",
+		})
+	}
+
+	stream := playbackInput(source).Output("%v.m3u8", options).
+		GlobalArgs("-nostdin", "-v", "error", "-filter_threads", "2")
+
+	return runFFmpeg(ctx, directory, stream)
+}
+
+func (r *Service) exportPlaybackSubtitles(
+	ctx context.Context,
+	source, directory string,
+	streams []dto.Stream,
+) []dto.MediaTrack {
+	tracks := make([]dto.MediaTrack, 0, len(streams))
+
+	for _, stream := range streams {
+		track := describeTrack(stream)
+		if track.Available {
+			output := playbackInput(source).Output(
+				"subtitle-"+track.ID+".vtt",
+				ffmpeg.KwArgs{streamMapOption: inputStreamID(stream), "c:s": "webvtt"},
+			).GlobalArgs("-nostdin", "-v", "error")
+
+			err := runFFmpeg(ctx, directory, output)
+			if err != nil {
+				zerolog.Ctx(ctx).Warn().Err(err).Int("stream", stream.Index).Msg("playback.subtitle.failed")
+
+				track.Available = false
+			}
+		}
+
+		tracks = append(tracks, track)
+	}
+
+	return tracks
+}
+
+func describeTrack(stream dto.Stream) dto.MediaTrack {
+	lang := language.Make(stream.Tags.Language).String()
+	if lang == "und" {
+		lang = ""
+	}
+
+	available := stream.CodecType != dto.CodecTypeSubtitle
+	if !available {
+		switch stream.CodecName {
+		case "ass", "ssa", "subrip", "webvtt", "mov_text", "text":
+			available = true
+		}
+	}
+
+	return dto.MediaTrack{
+		ID:        strconv.Itoa(stream.Index),
+		Language:  lang,
+		Title:     stream.Tags.Title,
+		Default:   stream.Disposition.Default != 0,
+		Forced:    stream.Disposition.Forced != 0,
+		Available: available,
+	}
+}
+
+func inputStreamID(stream dto.Stream) string {
+	return "0:" + strconv.Itoa(stream.Index)
+}
+
+func playbackInput(source string) *ffmpeg.Stream {
+	return ffmpeg.Input(source, ffmpeg.KwArgs{"f": "matroska", "protocol_whitelist": "file,pipe"})
+}
+
+func (*Service) ConvertSidecar(ctx context.Context, source, format string) ([]byte, error) {
+	command := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error",
+		"-protocol_whitelist", "file,pipe", "-f", format, "-i", source,
+		"-map", "0:s:0", "-c:s", "webvtt", "-f", "webvtt", "pipe:1")
+
+	content, err := command.Output()
+	if err != nil {
+		return nil, errors.Wrap(err, "convert subtitle sidecar")
+	}
+
+	return content, nil
+}

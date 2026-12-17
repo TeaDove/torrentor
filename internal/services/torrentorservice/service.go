@@ -29,6 +29,7 @@ type Service struct {
 	torrentOps      map[metainfo.Hash]chan struct{}
 	pendingOps      sync.WaitGroup
 	monitors        sync.WaitGroup
+	playbackSlot    chan struct{}
 
 	monitorContext context.Context
 	stopMonitors   context.CancelFunc
@@ -57,6 +58,7 @@ func NewService(
 		startedAt:       startedAt,
 		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
 		torrentOps:      make(map[metainfo.Hash]chan struct{}),
+		playbackSlot:    make(chan struct{}, 1),
 		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 

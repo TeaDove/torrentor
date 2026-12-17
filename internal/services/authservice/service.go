@@ -24,6 +24,18 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at);
+CREATE TABLE IF NOT EXISTS playback_choices (
+    nickname_key TEXT NOT NULL REFERENCES profiles(nickname_key),
+    torrent_hash TEXT NOT NULL,
+    path_hash TEXT NOT NULL,
+    audio_id TEXT NOT NULL,
+    subtitle_id TEXT NOT NULL,
+    audio_language TEXT NOT NULL,
+    subtitle_language TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (nickname_key, torrent_hash, path_hash)
+);
+CREATE INDEX IF NOT EXISTS playback_choices_recent ON playback_choices (nickname_key, updated_at DESC);
 `
 
 type Service struct {

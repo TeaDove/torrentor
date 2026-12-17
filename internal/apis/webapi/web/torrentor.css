@@ -547,6 +547,15 @@ dialog::backdrop { background: #0c1713a0; }
   border-radius: 0.625rem;
 }
 
+.playback-tracks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.playback-tracks select { margin-block-start: 0.25rem; }
+
 .watch-page .button { margin-block-start: 0.75rem; }
 
 @media (max-width: 35.99rem) {

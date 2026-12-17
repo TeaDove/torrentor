@@ -7,13 +7,26 @@
   <base href="{{base_href}}">
   <title>{{video_title}} · Torrentor</title>
   <link rel="stylesheet" href="assets/torrentor.css">
+  <script type="module" src="assets/watch.js"></script>
 </head>
 <body>
   <main class="shell main watch-page">
     <a class="back-link" href="{{torrent_page}}">← Torrent details</a>
     <h1>{{video_title}}</h1>
-    <video src="{{video_source}}" controls autoplay playsinline></video>
-    <a class="button secondary" href="{{video_source}}" download>Download video</a>
+    <video {{video_attributes}} controls autoplay playsinline></video>
+    <p id="watch-status" class="feedback" role="status" hidden></p>
+    <div id="playback-tracks" class="playback-tracks" hidden>
+      <div id="audio-control">
+        <label for="watch-audio">Audio</label>
+        <select id="watch-audio" class="field"></select>
+      </div>
+      <div>
+        <label for="watch-subtitles">Subtitles</label>
+        <select id="watch-subtitles" class="field"></select>
+      </div>
+    </div>
+    <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>
+    <a class="button secondary" href="{{download_source}}" download>Download video</a>
   </main>
 </body>
 </html>

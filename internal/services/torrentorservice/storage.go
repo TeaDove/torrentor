@@ -19,6 +19,7 @@ type activeDownload struct {
 	stop   func()
 	done   <-chan struct{}
 
+	playback     map[string]*playbackJob
 	archives     int
 	removing     bool
 	prioritizing bool
@@ -122,11 +123,19 @@ func (r *Service) finishDeletion(ctx context.Context, infoHash metainfo.Hash) er
 	if download != nil {
 		download.removing = true
 		download.stop()
+
+		for _, job := range download.playback {
+			job.cancel()
+		}
 	}
 	r.hashToTorrentMu.Unlock()
 
 	if download != nil {
 		<-download.done
+
+		for _, job := range download.playback {
+			<-job.done
+		}
 
 		download.entity.Obj.Drop()
 	}

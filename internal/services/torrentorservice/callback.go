@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 
 	"github.com/teadove/torrentor/internal/dto"
@@ -20,13 +19,11 @@ func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity)
 		return
 	}
 
-	firstFile := pending[0]
-
 	ticker := time.NewTicker(completionCheckPeriod)
 	defer ticker.Stop()
 
 	for {
-		pending = r.markReadyFiles(ctx, pending, firstFile)
+		pending = r.markReadyFiles(ctx, pending)
 		if len(pending) == 0 {
 			break
 		}
@@ -52,7 +49,6 @@ func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity)
 func (r *Service) markReadyFiles(
 	ctx context.Context,
 	pending []*dto.FileEntity,
-	firstFile *dto.FileEntity,
 ) []*dto.FileEntity {
 	notReady := pending[:0]
 
@@ -67,12 +63,7 @@ func (r *Service) markReadyFiles(
 			continue
 		}
 
-		err := r.markFileReady(ctx, file, file == firstFile)
-		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Object("file", file).Msg("torrent.file.processing.failed")
-
-			notReady = append(notReady, file)
-		}
+		r.markFileReady(ctx, file)
 	}
 
 	return notReady
@@ -92,14 +83,7 @@ func fileVerified(file *torrent.File) bool {
 	return true
 }
 
-func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity, firstFile bool) error {
-	if firstFile && file.Mimetype == dto.MatroskaMimeType {
-		err := r.unpackMatroska(ctx, file)
-		if err != nil {
-			return errors.Wrap(err, "unpack matroska")
-		}
-	}
-
+func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
 	var metadata dto.Metadata
 
 	if file.IsVideo() || strings.HasPrefix(file.Mimetype, "audio/") {
@@ -115,6 +99,4 @@ func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity, first
 	file.Meta = metadata
 	file.Completed = true
 	r.hashToTorrentMu.Unlock()
-
-	return nil
 }

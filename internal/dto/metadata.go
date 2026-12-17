@@ -23,15 +23,13 @@ func (r *Metadata) AudioStreamsAsStrings() []string {
 }
 
 type Stream struct {
-	Index         int       `json:"index"`
-	CodecName     string    `json:"codec_name"`
-	CodecLongName string    `json:"codec_long_name"`
-	CodecType     CodecType `json:"codec_type"`
-	Tags          Tag       `json:"tags,omitempty"`
-}
-
-func (r *Stream) StreamFile(suffix string) string {
-	return r.String() + suffix
+	Index         int         `json:"index"`
+	CodecName     string      `json:"codec_name"`
+	CodecLongName string      `json:"codec_long_name"`
+	CodecType     CodecType   `json:"codec_type"`
+	PixelFormat   string      `json:"pix_fmt,omitempty"`
+	Disposition   Disposition `json:"disposition,omitempty"`
+	Tags          Tag         `json:"tags,omitempty"`
 }
 
 func (r *Stream) String() string {
@@ -58,4 +56,10 @@ const (
 type Tag struct {
 	Language string `json:"language,omitempty"`
 	Title    string `json:"title,omitempty"`
+}
+
+type Disposition struct {
+	Default     int `json:"default"`
+	Forced      int `json:"forced"`
+	AttachedPic int `json:"attached_pic"`
 }
