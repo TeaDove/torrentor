@@ -584,14 +584,53 @@ dialog::backdrop { background: #0c1713a0; }
   font-size: clamp(1.35rem, 4.5vmin, 3rem);
 }
 
+.watch-page video[data-playback]::-webkit-media-controls-toggle-closed-captions-button {
+  display: none !important;
+}
+
 .playback-tracks {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
   gap: 0.75rem;
   margin-block-start: 0.75rem;
 }
 
-.playback-tracks select { margin-block-start: 0.25rem; }
+.playback-tracks > div {
+  display: grid;
+  flex: 0 1 min(100%, 15rem);
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.subtitle-delay-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+
+.subtitle-delay-label output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.subtitle-delay-field {
+  display: flex;
+  align-items: center;
+}
+
+.subtitle-delay-field input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+@media (max-width: 35.99rem) {
+  .playback-tracks > div { flex-basis: min(15rem, calc((100% - 0.75rem) / 2)); }
+}
 
 .watch-page .button { margin-block-start: 0.75rem; }
 

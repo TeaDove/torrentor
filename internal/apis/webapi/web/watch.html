@@ -27,8 +27,13 @@
         <select id="watch-subtitles" class="field"></select>
       </div>
       <div id="subtitle-delay-control">
-        <label for="watch-subtitle-delay">Subtitle delay (s)</label>
-        <input id="watch-subtitle-delay" class="field" type="number" step="0.1" min="-120" max="120" value="0">
+        <div class="subtitle-delay-label">
+          <label for="watch-subtitle-delay">Subtitle delay</label>
+          <output id="watch-subtitle-delay-value" for="watch-subtitle-delay" aria-live="off">0.0 s</output>
+        </div>
+        <div class="field subtitle-delay-field">
+          <input id="watch-subtitle-delay" type="range" step="0.1" min="-120" max="120" value="0">
+        </div>
       </div>
       <div id="subtitle-size-control">
         <label for="watch-subtitle-size">Subtitle size</label>

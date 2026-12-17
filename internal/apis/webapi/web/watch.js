@@ -9,6 +9,8 @@ const audioSelect = document.getElementById("watch-audio");
 const subtitleSelect = document.getElementById("watch-subtitles");
 const subtitleSizeSelect = document.getElementById("watch-subtitle-size");
 const subtitleDelayInput = document.getElementById("watch-subtitle-delay");
+const subtitleDelayValue = document.getElementById("watch-subtitle-delay-value");
+const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const originalCueTimes = new WeakMap();
 const source = video.dataset.playback ? appURL(video.dataset.playback) : "";
 const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request);
@@ -21,6 +23,7 @@ let destroyPlayer = () => {};
 let pendingSave = Promise.resolve();
 let pendingStyleSave = Promise.resolve();
 let pendingDelaySave = Promise.resolve();
+let delayPreviewFrame = 0;
 let subtitleTimings = {};
 let hlsLibrary;
 
@@ -109,9 +112,17 @@ function applySubtitleTiming(element) {
   }
 }
 
+function showSubtitleDelay(seconds) {
+  const value = delayFormatter.format(seconds) + " s";
+  subtitleDelayValue.value = value;
+  subtitleDelayInput.setAttribute("aria-valuetext", value);
+}
+
 function setSubtitle(id) {
-  subtitleDelayInput.value = String((subtitleTimings[id]?.delayMs ?? 0) / 1000);
+  const delay = (subtitleTimings[id]?.delayMs ?? 0) / 1000;
+  subtitleDelayInput.value = String(delay);
   subtitleDelayInput.disabled = !id;
+  showSubtitleDelay(delay);
 
   for (const element of video.querySelectorAll("track")) {
     const selected = element.dataset.id === id;
@@ -120,20 +131,35 @@ function setSubtitle(id) {
   }
 }
 
-function saveSubtitleDelay() {
+function previewSubtitleDelay() {
   const id = subtitleSelect.value;
   const seconds = subtitleDelayInput.valueAsNumber;
   if (!id || !Number.isFinite(seconds)) return;
 
-  const delayMs = Math.round(Math.max(-120, Math.min(120, seconds)) * 1000);
+  const delayMs = Math.round(seconds * 1000);
   subtitleTimings[id] = { ...subtitleTimings[id], delayMs };
-  setSubtitle(id);
+  showSubtitleDelay(seconds);
+
+  if (!delayPreviewFrame) {
+    delayPreviewFrame = requestAnimationFrame(() => {
+      delayPreviewFrame = 0;
+      const showing = [...video.querySelectorAll("track")].find((element) => element.track.mode === "showing");
+      if (showing) applySubtitleTiming(showing);
+    });
+  }
+
+  return { subtitle: id, delayMs };
+}
+
+function saveSubtitleDelay() {
+  const choice = previewSubtitleDelay();
+  if (!choice) return;
 
   pendingDelaySave = pendingDelaySave
     .then(() => request(source + "/subtitle-delay", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subtitle: id, delayMs }),
+      body: JSON.stringify(choice),
     }))
     .catch(() => status("Could not save your subtitle delay.", true));
 }
@@ -300,6 +326,7 @@ subtitleSelect.addEventListener("change", () => {
   saveChoice();
 });
 subtitleSizeSelect.addEventListener("change", () => saveSubtitleSize(subtitleSizeSelect.value));
+subtitleDelayInput.addEventListener("input", previewSubtitleDelay);
 subtitleDelayInput.addEventListener("change", saveSubtitleDelay);
 retry.addEventListener("click", () => void prepare(true));
 video.addEventListener("error", () => playbackError("Could not load the video."));
