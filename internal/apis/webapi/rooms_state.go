@@ -44,6 +44,7 @@ type watchRoom struct {
 	closed      bool
 	viewers     map[string]int
 	connections int
+	hosts       int
 }
 
 type roomPlayback struct {
@@ -113,12 +114,29 @@ func (s *roomStore) end(room *watchRoom) {
 	defer s.mu.Unlock()
 
 	delete(s.rooms, room.id)
+	room.close()
+}
 
-	room.mu.Lock()
-	defer room.mu.Unlock()
+func (s *roomStore) endMatching(matches func(*watchRoom) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	room.closed = true
-	room.notify()
+	for id, room := range s.rooms {
+		if matches(room) {
+			delete(s.rooms, id)
+			room.close()
+		}
+	}
+}
+
+func (r *watchRoom) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.closed {
+		r.closed = true
+		r.notify()
+	}
 }
 
 func (r *watchRoom) notify() {
@@ -131,9 +149,8 @@ func (r *watchRoom) snapshot() (roomSnapshot, <-chan struct{}, bool) {
 	defer r.mu.Unlock()
 
 	state := r.state
-	if state.Playing {
-		state.Position += time.Since(r.updated).Seconds() * state.Rate
-	}
+	now := time.Now()
+	state.Position = r.positionAt(now)
 
 	viewers := make([]string, 0, len(r.viewers))
 	for name := range r.viewers {
@@ -142,7 +159,15 @@ func (r *watchRoom) snapshot() (roomSnapshot, <-chan struct{}, bool) {
 
 	slices.Sort(viewers)
 
-	return roomSnapshot{roomPlayback: state, Viewers: viewers}, r.changed, !r.closed && time.Now().Before(r.expires)
+	return roomSnapshot{roomPlayback: state, Viewers: viewers}, r.changed, !r.closed && now.Before(r.expires)
+}
+
+func (r *watchRoom) positionAt(now time.Time) float64 {
+	if !r.state.Playing {
+		return r.state.Position
+	}
+
+	return r.state.Position + now.Sub(r.updated).Seconds()*r.state.Rate
 }
 
 func (r *watchRoom) update(next roomPlayback) error {
@@ -157,7 +182,7 @@ func (r *watchRoom) update(next roomPlayback) error {
 		return nil
 	}
 
-	if next.Revision != r.state.Revision+1 {
+	if next.Revision != r.state.Revision+1 || (next.Playing && r.hosts == 0) {
 		return fiber.ErrConflict
 	}
 
@@ -178,7 +203,9 @@ func (r *watchRoom) connect(viewer string) bool {
 
 	r.connections++
 
-	if viewer != "" {
+	if viewer == "" {
+		r.hosts++
+	} else {
 		r.viewers[viewer]++
 		r.notify()
 	}
@@ -193,6 +220,17 @@ func (r *watchRoom) disconnect(viewer string) {
 	r.connections--
 
 	if viewer == "" {
+		r.hosts--
+
+		if r.hosts == 0 && !r.closed {
+			now := time.Now()
+			r.state.Position = r.positionAt(now)
+			r.state.Playing = false
+			r.state.Revision++
+			r.updated = now
+			r.notify()
+		}
+
 		return
 	}
 

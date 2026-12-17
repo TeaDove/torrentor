@@ -3,6 +3,7 @@ package webapi
 import (
 	"crypto/sha256"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,8 @@ func TestWatchRoomRetriesAndRevocation(t *testing.T) {
 	repeated, err := store.create(owner, video, 15)
 	require.NoError(t, err)
 	require.Same(t, room, repeated)
+
+	require.True(t, room.connect(""))
 
 	state := roomPlayback{Position: 20, Playing: true, Rate: 1, Revision: 1}
 	require.NoError(t, room.update(state))
@@ -77,4 +80,72 @@ func TestWatchRoomViewerPresence(t *testing.T) {
 	room.disconnect("Viewer")
 	snapshot, _, _ = room.snapshot()
 	require.Empty(t, snapshot.Viewers)
+}
+
+func TestWatchRoomPausesWhenLastHostDisconnects(t *testing.T) {
+	t.Parallel()
+
+	store := roomStore{rooms: make(map[string]*watchRoom)}
+
+	room, err := store.create([sha256.Size]byte{}, roomVideo{}, 0)
+	require.NoError(t, err)
+	require.True(t, room.connect(""))
+	require.True(t, room.connect(""))
+	require.True(t, room.connect("Viewer"))
+	require.NoError(t, room.update(roomPlayback{Position: 20, Playing: true, Rate: 2, Revision: 1}))
+
+	room.updated = time.Now().Add(-2 * time.Second)
+	room.disconnect("")
+
+	playing, changed, open := room.snapshot()
+	require.True(t, open)
+	require.True(t, playing.Playing)
+
+	room.disconnect("")
+	select {
+	case <-changed:
+	default:
+		t.Fatal("viewer must be notified that playback paused")
+	}
+
+	paused, _, open := room.snapshot()
+	require.True(t, open)
+	require.False(t, paused.Playing)
+	require.GreaterOrEqual(t, paused.Position, playing.Position)
+	require.EqualValues(t, 2, paused.Revision)
+	require.ErrorIs(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 3}), fiber.ErrConflict)
+	require.True(t, room.connect(""))
+	require.NoError(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 2}))
+
+	reconnected, _, _ := room.snapshot()
+	require.False(t, reconnected.Playing)
+	require.InDelta(t, paused.Position, reconnected.Position, 0)
+	require.NoError(t, room.update(roomPlayback{Position: paused.Position, Playing: true, Rate: 1, Revision: 3}))
+}
+
+func TestEndMatchingRoomsNotifiesViewers(t *testing.T) {
+	t.Parallel()
+
+	store := roomStore{rooms: make(map[string]*watchRoom)}
+	owner := sha256.Sum256([]byte("previous session"))
+
+	currentRoom, err := store.create(owner, roomVideo{pathHash: "first"}, 0)
+	require.NoError(t, err)
+
+	otherRoom, err := store.create([sha256.Size]byte{}, roomVideo{pathHash: "second"}, 0)
+	require.NoError(t, err)
+
+	_, changed, open := currentRoom.snapshot()
+	require.True(t, open)
+
+	store.endMatching(func(room *watchRoom) bool { return room.owner == owner })
+
+	select {
+	case <-changed:
+	default:
+		t.Fatal("viewer must be notified that the room ended")
+	}
+
+	require.Nil(t, store.get(currentRoom.id))
+	require.Same(t, otherRoom, store.get(otherRoom.id))
 }
