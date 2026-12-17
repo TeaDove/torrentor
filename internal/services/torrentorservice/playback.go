@@ -14,23 +14,26 @@ import (
 )
 
 const (
-	playbackManifest = "tracks.json"
-	playbackTimeout  = 2 * time.Hour
+	playbackManifest    = "tracks.json"
+	playbackTimeout     = 2 * time.Hour
+	playbackParallelism = 2
 )
 
 type PlaybackState string
 
 const (
 	PlaybackIdle      PlaybackState = "idle"
+	PlaybackQueued    PlaybackState = "queued"
 	PlaybackPreparing PlaybackState = "preparing"
 	PlaybackReady     PlaybackState = "ready"
 	PlaybackFailed    PlaybackState = "failed"
 )
 
 type playbackJob struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	failed bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+	started bool
+	failed  bool
 }
 
 type Playback struct {
@@ -89,39 +92,56 @@ func (r *Service) currentPlaybackState(file *dto.FileEntity) (PlaybackState, err
 		return PlaybackFailed, nil
 	}
 
-	return PlaybackPreparing, nil
+	if job.started {
+		return PlaybackPreparing, nil
+	}
+
+	return PlaybackQueued, nil
 }
 
 func (r *Service) StartPlayback(ctx context.Context, file *dto.FileEntity, retry bool) (Playback, error) {
+	err := r.ensurePlayback(ctx, file, retry)
+	if err != nil {
+		return Playback{}, errors.Wrap(err, "schedule playback")
+	}
+
+	return r.Playback(file)
+}
+
+func (r *Service) ensurePlayback(ctx context.Context, file *dto.FileEntity, retry bool) error {
+	if !file.IsMatroskaVideo() || !file.Completed {
+		return ErrPlaybackUnavailable
+	}
+
 	release, err := r.beginTorrentOperation(ctx, file.Torrent.InfoHash)
 	if err != nil {
-		return Playback{}, errors.Wrap(err, "start playback operation")
+		return errors.Wrap(err, "start playback operation")
 	}
 
 	defer release()
 
-	state, err := r.Playback(file)
+	state, err := r.currentPlaybackState(file)
 	if err != nil {
-		return Playback{}, errors.Wrap(err, "load playback")
+		return errors.Wrap(err, "get playback job")
 	}
 
-	if state.State != PlaybackIdle && (!retry || state.State != PlaybackFailed) {
-		return state, nil
+	if state != PlaybackIdle && (!retry || state != PlaybackFailed) {
+		return nil
+	}
+
+	_, err = os.Stat(filepath.Join(playbackDirectory(file), playbackManifest))
+	if err == nil {
+		return nil
+	}
+
+	if !errors.Is(err, os.ErrNotExist) {
+		return errors.Wrap(err, "check playback metadata")
 	}
 
 	r.hashToTorrentMu.Lock()
 	defer r.hashToTorrentMu.Unlock()
 
 	download := r.hashToTorrent[file.Torrent.InfoHash]
-	if download == nil || download.removing {
-		return Playback{}, ErrDownloadNotFound
-	}
-
-	previous := download.playback[file.PathHash]
-	if previous != nil && !previous.failed {
-		return Playback{State: PlaybackPreparing}, nil
-	}
-
 	if download.playback == nil {
 		download.playback = make(map[string]*playbackJob)
 	}
@@ -132,7 +152,7 @@ func (r *Service) StartPlayback(ctx context.Context, file *dto.FileEntity, retry
 
 	r.pendingOps.Go(func() { r.runPlaybackJob(jobContext, download, file, job) })
 
-	return Playback{State: PlaybackPreparing}, nil
+	return nil
 }
 
 func (r *Service) runPlaybackJob(
@@ -144,7 +164,7 @@ func (r *Service) runPlaybackJob(
 	defer job.cancel()
 	defer close(job.done)
 
-	err := r.preparePlayback(ctx, file)
+	err := r.preparePlayback(ctx, file, job)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		zerolog.Ctx(ctx).Error().Err(err).Object("file", file).Msg("playback.prepare.failed")
 	}
@@ -165,7 +185,7 @@ func (r *Service) runPlaybackJob(
 	delete(download.playback, file.PathHash)
 }
 
-func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity) error {
+func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, job *playbackJob) error {
 	select {
 	case r.playbackSlot <- struct{}{}:
 		defer func() { <-r.playbackSlot }()
@@ -173,13 +193,22 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity) err
 		return errors.Wrap(ctx.Err(), "wait for playback worker")
 	}
 
+	err := ctx.Err()
+	if err != nil {
+		return errors.Wrap(err, "start playback worker")
+	}
+
+	r.hashToTorrentMu.Lock()
+	job.started = true
+	r.hashToTorrentMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
 	defer cancel()
 
 	destination := playbackDirectory(file)
 	partial := destination + ".partial"
 
-	err := os.RemoveAll(partial)
+	err = os.RemoveAll(partial)
 	if err != nil {
 		return errors.Wrap(err, "clear incomplete playback cache")
 	}

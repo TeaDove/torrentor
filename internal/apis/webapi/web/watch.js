@@ -5,11 +5,11 @@ const video = document.querySelector("video");
 const feedback = document.getElementById("watch-status");
 const retry = document.getElementById("watch-retry");
 const controls = document.getElementById("playback-tracks");
+const settingsButton = document.getElementById("playback-settings-button");
 const audioSelect = document.getElementById("watch-audio");
 const subtitleSelect = document.getElementById("watch-subtitles");
 const subtitleSizeSelect = document.getElementById("watch-subtitle-size");
 const subtitleDelayInput = document.getElementById("watch-subtitle-delay");
-const subtitleDelayValue = document.getElementById("watch-subtitle-delay-value");
 const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const originalCueTimes = new WeakMap();
 const source = video.dataset.playback ? appURL(video.dataset.playback) : "";
@@ -80,6 +80,25 @@ function fillTracks(select, tracks, selected, optional) {
   select.value = selected;
 }
 
+function showSettingValue(setting, value) {
+  const summaryValue = controls.querySelector('[data-setting-value="' + setting + '"]');
+  summaryValue.textContent = value;
+  summaryValue.title = value;
+}
+
+function positionPlaybackSettings() {
+  const anchor = settingsButton.getBoundingClientRect();
+  const gap = 8;
+  const above = anchor.top - 2 * gap;
+  const below = window.innerHeight - anchor.bottom - 2 * gap;
+  const openAbove = above >= 250 || above >= below;
+  const right = document.documentElement.clientWidth - anchor.right;
+  controls.style.right = Math.max(gap, right) + "px";
+  controls.style.bottom = openAbove ? window.innerHeight - anchor.top + gap + "px" : "auto";
+  controls.style.top = openAbove ? "auto" : anchor.bottom + gap + "px";
+  controls.style.maxHeight = Math.max(0, openAbove ? above : below) + "px";
+}
+
 function cueCorrection(time, points = []) {
   if (!points.length) return 0;
   if (time <= points[0].at) return points[0].offset;
@@ -114,11 +133,12 @@ function applySubtitleTiming(element) {
 
 function showSubtitleDelay(seconds) {
   const value = delayFormatter.format(seconds) + " s";
-  subtitleDelayValue.value = value;
+  showSettingValue("delay", subtitleDelayInput.disabled ? "Off" : value);
   subtitleDelayInput.setAttribute("aria-valuetext", value);
 }
 
 function setSubtitle(id) {
+  showSettingValue("subtitles", subtitleSelect.selectedOptions[0]?.text ?? "Off");
   const delay = (subtitleTimings[id]?.delayMs ?? 0) / 1000;
   subtitleDelayInput.value = String(delay);
   subtitleDelayInput.disabled = !id;
@@ -171,10 +191,12 @@ function showPlayer(tracks, preferences) {
 
   fillTracks(audioSelect, audio, audioID, false);
   fillTracks(subtitleSelect, subtitles, subtitleID, true);
+  showSettingValue("audio", audioSelect.selectedOptions[0]?.text ?? "Unavailable");
   document.getElementById("audio-control").hidden = !audio.length;
   audioSelect.disabled = audio.length < 2;
   const hasSubtitles = subtitles.some((track) => track.available);
   subtitleSelect.disabled = !hasSubtitles;
+  document.getElementById("subtitles-control").hidden = !subtitles.length;
   document.getElementById("subtitle-size-control").hidden = !hasSubtitles;
   setSubtitleSize(preferences.subtitleSize || "normal");
   document.getElementById("subtitle-delay-control").hidden = !hasSubtitles;
@@ -198,12 +220,13 @@ function showPlayer(tracks, preferences) {
   }
 
   setSubtitle(subtitleID);
-  controls.hidden = !audio.length && !subtitles.length;
+  settingsButton.hidden = !audio.length && !subtitles.length;
 }
 
 function setSubtitleSize(size) {
   subtitleSizeSelect.value = size;
   video.dataset.subtitleSize = size;
+  showSettingValue("size", subtitleSizeSelect.selectedOptions[0].text);
 }
 
 function saveSubtitleSize(size) {
@@ -272,14 +295,16 @@ function playbackError(message) {
 async function prepare(forceRetry = false) {
   destroyPlayer();
   retry.hidden = true;
-  controls.hidden = true;
+  controls.hidePopover?.();
+  settingsButton.hidden = true;
   status("Preparing video and tracks…");
 
   try {
     let response = await request(source + (forceRetry ? "?retry=true" : ""), { method: "PUT" });
     let playback = await response.json();
 
-    while (playback.state === "preparing") {
+    while (playback.state === "queued" || playback.state === "preparing") {
+      status(playback.state === "queued" ? "Waiting to prepare video…" : "Preparing video and tracks…");
       await new Promise((resolve) => setTimeout(resolve, 1800));
       response = await request(source);
       playback = await response.json();
@@ -317,7 +342,22 @@ function saveChoice() {
     .catch(() => status("Could not save your track selection.", true));
 }
 
+function repositionPlaybackSettings() {
+  if (controls.matches(":popover-open")) positionPlaybackSettings();
+}
+
+controls.addEventListener("beforetoggle", (event) => {
+  if (event.newState === "open") {
+    positionPlaybackSettings();
+  } else {
+    controls.querySelectorAll("details[open]").forEach((section) => { section.open = false; });
+  }
+});
+window.addEventListener("resize", repositionPlaybackSettings);
+window.addEventListener("scroll", repositionPlaybackSettings, { passive: true });
+
 audioSelect.addEventListener("change", () => {
+  showSettingValue("audio", audioSelect.selectedOptions[0].text);
   setAudio(audioSelect.value);
   saveChoice();
 });

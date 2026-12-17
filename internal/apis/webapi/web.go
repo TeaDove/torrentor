@@ -14,6 +14,9 @@ import (
 //go:embed web/index.html
 var indexHTML string
 
+//go:embed web/header.html
+var headerHTML string
+
 //go:embed web/login.html
 var loginHTML string
 
@@ -78,7 +81,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 }
 
 func (r *Presentation) serveHTML(document string) fiber.Handler {
-	document = strings.ReplaceAll(document, "{{base_href}}", html.EscapeString(r.basePath+"/"))
+	document = r.renderHTML(document)
 
 	return func(c fiber.Ctx) error {
 		return sendHTML(c, document)
@@ -107,17 +110,23 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		videoSource, playbackSource = "", mediaSource+"/playback"
 	}
 
-	document := strings.NewReplacer(
-		"{{base_href}}", html.EscapeString(r.basePath+"/"),
+	document := r.renderHTML(
+		watchHTML,
 		"{{video_title}}", html.EscapeString(file.Name),
 		"{{download_source}}", html.EscapeString(mediaSource),
 		"{{video_attributes}}", watchVideoAttributes(videoSource, playbackSource),
 		"{{watch_source}}", html.EscapeString(mediaSource+"/watch-progress"),
 		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
 		"{{torrent_page}}", html.EscapeString(detail),
-	).Replace(watchHTML)
+	)
 
 	return sendHTML(c, document)
+}
+
+func (r *Presentation) renderHTML(document string, values ...string) string {
+	values = append(values, "{{base_href}}", html.EscapeString(r.basePath+"/"), "{{site_header}}", headerHTML)
+
+	return strings.NewReplacer(values...).Replace(document)
 }
 
 func watchVideoAttributes(videoSource, playbackSource string) string {

@@ -59,7 +59,7 @@ func NewService(
 		startedAt:       startedAt,
 		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
 		torrentOps:      make(map[metainfo.Hash]chan struct{}),
-		playbackSlot:    make(chan struct{}, 1),
+		playbackSlot:    make(chan struct{}, playbackParallelism),
 		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 

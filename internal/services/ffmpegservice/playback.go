@@ -105,6 +105,8 @@ func (*Service) segmentPlayback(
 		videoVariant += ",agroup:sound"
 
 		maps.Copy(options, ffmpeg.KwArgs{"c:a": "aac", "profile:a": "aac_low", "ac": 2, "b:a": "160k"})
+	} else {
+		options["hls_fmp4_init_filename"] = "init-video.mp4"
 	}
 
 	variants = append(variants, videoVariant)
