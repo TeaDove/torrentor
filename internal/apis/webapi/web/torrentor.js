@@ -1,3 +1,5 @@
+const byId = (id) => document.getElementById(id);
+
 function node(tag, value, className) {
   const element = document.createElement(tag);
   if (value !== undefined) element.textContent = value;
@@ -20,9 +22,10 @@ function bytes(value) {
   return amount + " " + units[unit];
 }
 
-function date(value) {
+function date(value, includeTime = true) {
   const timestamp = new Date(value);
-  return Number.isNaN(timestamp.getTime()) ? "Unknown date" : timestamp.toLocaleString();
+  if (Number.isNaN(timestamp.getTime())) return "Unknown date";
+  return timestamp.toLocaleString(undefined, { dateStyle: "medium", timeStyle: includeTime ? "short" : undefined });
 }
 
 function progress(completed) {
@@ -33,123 +36,190 @@ function torrentURL(infoHash) {
   return "/torrents/" + encodeURIComponent(infoHash);
 }
 
+function apiURL(path) {
+  return "/api" + path;
+}
+
 async function request(path, options) {
-  const response = await fetch("/api" + path, options);
+  const response = await fetch(apiURL(path), options);
   if (!response.ok) throw new Error("Request failed (HTTP " + response.status + ").");
   return response;
 }
 
-function startHome() {
-  const form = document.getElementById("magnet-form");
-  const input = document.getElementById("magnet");
-  const addButton = document.getElementById("add");
-  const refreshButton = document.getElementById("refresh");
-  const list = document.getElementById("torrents");
-  const addStatus = document.getElementById("add-status");
-  const listStatus = document.getElementById("list-status");
-  const deleteStatus = document.getElementById("delete-status");
-  const stats = document.getElementById("stats");
-  const removing = new Set();
-  const deleteButtons = new Map();
-  let refreshRevision = 0;
+function confirmDeletion(torrent, onConfirm) {
+  const dialog = byId("delete-dialog");
+  dialog.returnValue = "";
+  byId("delete-name").textContent = torrent.name || torrent.infoHash;
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue === "delete") void onConfirm(torrent);
+  }, { once: true });
+  dialog.showModal();
+}
 
-  async function removeTorrent(torrent) {
+function torrentRow(torrent, pending, remove) {
+  const name = torrent.name || torrent.infoHash;
+  const link = node("a", name, "torrent-label");
+  link.href = torrentURL(torrent.infoHash);
+
+  const facts = [bytes(torrent.size), "Added " + date(torrent.createdAt, false)];
+  const description = node("div", undefined, "torrent-description");
+  description.append(link, node("p", facts.join(" · "), "torrent-summary"));
+
+  const badge = node("span", progress(torrent.completed), "badge");
+  badge.classList.toggle("completed", torrent.completed);
+  const action = node("button", pending ? "Deleting…" : "Delete", "button danger");
+  action.type = "button";
+  action.disabled = pending;
+  action.setAttribute("aria-label", (pending ? "Deleting " : "Delete ") + name);
+  action.addEventListener("click", () => confirmDeletion(torrent, remove));
+
+  const actions = node("div", undefined, "torrent-actions");
+  actions.append(badge, action);
+
+  const row = node("li", undefined, "torrent-row");
+  row.append(description, actions);
+  return row;
+}
+
+function matchesTorrent(torrent, term, filter) {
+  const matchesName = (torrent.name || torrent.infoHash).toLowerCase().includes(term);
+  const matchesStatus = filter === "all" || (filter === "complete") === Boolean(torrent.completed);
+  return matchesName && matchesStatus;
+}
+
+function startList(onChange) {
+  const list = byId("torrents");
+  const search = byId("torrent-search");
+  const filter = byId("torrent-filter");
+  const refresh = byId("refresh");
+  const listStatus = byId("list-status");
+  const deleteStatus = byId("delete-status");
+  const removing = new Set();
+  let torrents;
+  let loadError = "";
+  let revision = 0;
+
+  function render() {
+    if (!torrents) return;
+
+    const term = search.value.trim().toLowerCase();
+    const visible = torrents.filter((torrent) => matchesTorrent(torrent, term, filter.value));
+    const rows = document.createDocumentFragment();
+    for (const torrent of visible) rows.append(torrentRow(torrent, removing.has(torrent.infoHash), remove));
+    list.replaceChildren(rows);
+
+    if (loadError) {
+      status(listStatus, loadError, true);
+      return;
+    }
+
+    let message = "";
+    if (!visible.length) {
+      message = torrents.length ? "No torrents match your filters." : "No torrents yet.";
+    }
+    status(listStatus, message);
+  }
+
+  async function load() {
+    const requestRevision = ++revision;
+    refresh.disabled = true;
+
+    try {
+      const response = await request("/torrents");
+      const next = (await response.json()) ?? [];
+      if (requestRevision !== revision) return;
+      torrents = next;
+      loadError = "";
+      render();
+    } catch (error) {
+      if (requestRevision === revision) {
+        loadError = "Could not load torrents. " + error.message;
+        status(listStatus, loadError, true);
+      }
+    } finally {
+      if (requestRevision === revision) refresh.disabled = false;
+    }
+  }
+
+  async function remove(torrent) {
     const hash = torrent.infoHash;
     removing.add(hash);
-    configureDeleteButton(hash);
+    render();
     status(deleteStatus, "");
 
     try {
       await request(torrentURL(hash), { method: "DELETE" });
-      deleteButtons.get(hash)?.closest("li").remove();
-      if (!list.childElementCount) status(listStatus, "No torrents found.");
-      await loadTorrents();
+      torrents = torrents.filter((item) => item.infoHash !== hash);
+      render();
+      status(deleteStatus, "Deleted " + (torrent.name || hash) + ".");
+      onChange();
+      await load();
     } catch (error) {
       status(deleteStatus, "Could not delete the torrent. " + error.message, true);
     } finally {
       removing.delete(hash);
-      configureDeleteButton(hash);
+      render();
+      if (document.activeElement === document.body) refresh.focus({ preventScroll: true });
     }
   }
 
-  function configureDeleteButton(hash) {
-    const button = deleteButtons.get(hash);
-    if (!button) return;
+  search.addEventListener("input", render);
+  filter.addEventListener("change", render);
+  return load;
+}
 
-    button.disabled = removing.has(hash);
-    button.textContent = button.disabled ? "Deleting…" : "Delete";
-  }
+function startStats() {
+  const metrics = byId("stats");
+  const statsStatus = byId("stats-status");
+  const started = byId("stat-started");
+  const formatter = new Intl.NumberFormat();
+  let loading = false;
 
-  function torrentRow(torrent) {
-    const name = torrent.name || torrent.infoHash;
-    const link = node("a", name, "torrent-label");
-    link.href = torrentURL(torrent.infoHash);
+  async function load() {
+    if (loading || byId("service-stats").hidden) return;
+    loading = true;
 
-    const facts = [progress(torrent.completed), bytes(torrent.size), "Added " + date(torrent.createdAt)];
-    if (torrent.meta) {
-      facts.push(torrent.meta.pieces + " pieces", bytes(torrent.meta.piecesLength) + " per piece");
-    }
-    const label = node("div");
-    label.append(link, node("p", facts.join(" · "), "torrent-summary"));
-
-    const action = node("button", undefined, "delete");
-    action.type = "button";
-    action.setAttribute("aria-label", "Delete " + name);
-    action.addEventListener("click", () => void removeTorrent(torrent));
-    deleteButtons.set(torrent.infoHash, action);
-    configureDeleteButton(torrent.infoHash);
-
-    const row = node("li", undefined, "torrent-row");
-    row.append(label, action);
-    return row;
-  }
-
-  async function loadTorrents() {
-    const revision = ++refreshRevision;
-    refreshButton.disabled = true;
-
-    try {
-      const response = await request("/torrents");
-      const torrents = (await response.json()) ?? [];
-      if (revision !== refreshRevision) return;
-
-      deleteButtons.clear();
-      const items = document.createDocumentFragment();
-      for (const torrent of torrents) items.append(torrentRow(torrent));
-      list.replaceChildren(items);
-      status(listStatus, torrents.length ? "" : "No torrents found.");
-    } catch (error) {
-      if (revision === refreshRevision) {
-        status(listStatus, "Could not load torrents. " + error.message, true);
-      }
-    } finally {
-      if (revision === refreshRevision) refreshButton.disabled = false;
-    }
-  }
-
-  async function loadStats() {
     try {
       const response = await request("/stats");
-      status(stats, JSON.stringify(await response.json(), null, 2));
+      const { serviceStats } = await response.json();
+      byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
+      byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
+      byId("stat-size").textContent = serviceStats.totalSize;
+      status(started, "Started " + date(serviceStats.startedAt));
+      metrics.hidden = false;
+      status(statsStatus, "");
     } catch (error) {
-      status(stats, "Could not load stats. " + error.message, true);
+      status(statsStatus, "Could not load stats. " + error.message, true);
     } finally {
-      window.setTimeout(loadStats, 10000);
+      loading = false;
     }
   }
 
-  function updateAddButton(pending) {
+  window.setInterval(() => {
+    if (!document.hidden) void load();
+  }, 10000);
+
+  return load;
+}
+
+function startMagnetForm(refresh) {
+  const form = byId("magnet-form");
+  const input = byId("magnet");
+  const addButton = byId("add");
+  const addStatus = byId("add-status");
+
+  function updateButton(pending) {
     input.disabled = pending;
     addButton.disabled = pending || !input.value.trim();
-    addButton.textContent = pending ? "Adding…" : "Add";
+    addButton.textContent = pending ? "Adding…" : "Add torrent";
   }
 
-  async function addTorrent(event) {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const magnet = input.value.trim();
     if (!magnet || input.disabled) return;
 
-    updateAddButton(true);
+    updateButton(true);
     status(addStatus, "");
 
     try {
@@ -161,24 +231,34 @@ function startHome() {
       const torrent = await response.json();
       status(addStatus, "Added " + (torrent.name || "torrent") + ".");
       input.value = "";
-      await loadTorrents();
+      refresh();
     } catch (error) {
       status(addStatus, "Could not add the torrent. " + error.message, true);
     } finally {
-      updateAddButton(false);
+      updateButton(false);
     }
-  }
+  });
 
-  input.addEventListener("input", () => updateAddButton(false));
-  form.addEventListener("submit", addTorrent);
-  refreshButton.addEventListener("click", loadTorrents);
-  updateAddButton(false);
-  void loadTorrents();
-  void loadStats();
+  input.addEventListener("input", () => updateButton(false));
+  updateButton(false);
 }
 
-function addFact(facts, label, value) {
-  const item = node("div");
+function startHome() {
+  const loadStats = startStats();
+  const loadTorrents = startList(() => void loadStats());
+
+  function refresh() {
+    void loadTorrents();
+    void loadStats();
+  }
+
+  startMagnetForm(refresh);
+  byId("refresh").addEventListener("click", refresh);
+  refresh();
+}
+
+function addFact(facts, label, value, className) {
+  const item = node("div", undefined, className);
   const description = node("dd");
   description.append(value);
   item.append(node("dt", label), description);
@@ -186,11 +266,12 @@ function addFact(facts, label, value) {
 }
 
 function renderFacts(torrent) {
-  const facts = document.getElementById("torrent-info");
+  const facts = byId("torrent-info");
+  facts.replaceChildren();
   addFact(facts, "Status", progress(torrent.completed));
   addFact(facts, "Size", bytes(torrent.size));
   addFact(facts, "Added", date(torrent.createdAt));
-  addFact(facts, "Info hash", torrent.infoHash);
+  addFact(facts, "Info hash", torrent.infoHash, "info-hash");
   if (!torrent.meta) return;
 
   addFact(facts, "Pieces", String(torrent.meta.pieces));
@@ -206,7 +287,7 @@ function renderFacts(torrent) {
 
 function fileRow(file, infoHash, watch) {
   const row = node("div", undefined, "file-row");
-  const label = node("div");
+  const label = node("div", undefined, "file-description");
   const facts = [bytes(file.size)];
   if (file.mimetype) facts.push(file.mimetype);
   if (!file.completed) facts.push("In progress");
@@ -214,15 +295,15 @@ function fileRow(file, infoHash, watch) {
   row.append(label);
 
   if (file.completed && /^[A-Za-z0-9_-]+={0,2}$/.test(file.pathHash ?? "")) {
-    const url = "/api" + torrentURL(infoHash) + "/files/" + file.pathHash;
+    const url = apiURL(torrentURL(infoHash) + "/files/" + file.pathHash);
     const actions = node("div", undefined, "file-actions");
-    const download = node("a", "Download", "download");
+    const download = node("a", "Download", "button secondary");
     download.href = url;
     download.download = file.name;
     actions.append(download);
 
     if (file.mimetype?.startsWith("video/")) {
-      const play = node("button", "Watch");
+      const play = node("button", "Watch", "button primary");
       play.type = "button";
       play.addEventListener("click", () => watch(file.name, url));
       actions.append(play);
@@ -256,9 +337,12 @@ function renderFileTree(list, tree, infoHash, watch) {
   const folderNames = [...tree.folders.keys()].sort((first, second) => first.localeCompare(second));
   for (const name of folderNames) {
     const item = node("li");
+    const folder = node("details");
     const children = node("ul");
+    folder.open = true;
     renderFileTree(children, tree.folders.get(name), infoHash, watch);
-    item.append(node("span", name, "folder-name"), children);
+    folder.append(node("summary", name, "folder-name"), children);
+    item.append(folder);
     list.append(item);
   }
 
@@ -270,10 +354,10 @@ function renderFileTree(list, tree, infoHash, watch) {
 }
 
 function videoPlayer() {
-  const dialog = document.getElementById("player");
-  const video = document.getElementById("video");
-  const videoStatus = document.getElementById("video-status");
-  const title = document.getElementById("video-title");
+  const dialog = byId("player");
+  const video = byId("video");
+  const videoStatus = byId("video-status");
+  const title = byId("video-title");
 
   video.addEventListener("loadedmetadata", () => {
     if (dialog.open) status(videoStatus, "");
@@ -298,34 +382,47 @@ function videoPlayer() {
   };
 }
 
-async function startDetail(encodedHash) {
-  const detailStatus = document.getElementById("detail-status");
+function startDetail(encodedHash) {
+  const detailStatus = byId("detail-status");
+  const refresh = byId("refresh-detail");
+  const watch = videoPlayer();
 
-  try {
-    const infoHash = decodeURIComponent(encodedHash);
-    const response = await request(torrentURL(infoHash));
-    const torrent = await response.json();
-    const files = Object.values(torrent.filePathMap ?? {});
-    const name = torrent.name || torrent.infoHash;
+  async function load() {
+    refresh.disabled = true;
 
-    document.title = name + " · Torrentor";
-    document.getElementById("torrent-name").textContent = name;
-    document.getElementById("files-heading").textContent = "Files (" + files.length + ")";
-    document.getElementById("files-empty").hidden = files.length > 0;
-    renderFacts(torrent);
-    renderFileTree(document.getElementById("files"), fileTree(files), infoHash, videoPlayer());
-    document.getElementById("detail-content").hidden = false;
-    status(detailStatus, "");
-  } catch (error) {
-    status(detailStatus, "Could not load torrent details. " + error.message, true);
+    try {
+      const infoHash = decodeURIComponent(encodedHash);
+      const response = await request(torrentURL(infoHash));
+      const torrent = await response.json();
+      const files = Object.values(torrent.filePathMap ?? {});
+      const name = torrent.name || torrent.infoHash;
+      const list = byId("files");
+
+      document.title = name + " · Torrentor";
+      byId("torrent-name").textContent = name;
+      byId("files-heading").textContent = "Files (" + files.length + ")";
+      byId("files-empty").hidden = files.length > 0;
+      renderFacts(torrent);
+      list.replaceChildren();
+      renderFileTree(list, fileTree(files), infoHash, watch);
+      byId("detail-content").hidden = false;
+      status(detailStatus, "");
+    } catch (error) {
+      status(detailStatus, "Could not load torrent details. " + error.message, true);
+    } finally {
+      refresh.disabled = false;
+    }
   }
+
+  refresh.addEventListener("click", load);
+  void load();
 }
 
 const infoHash = location.pathname.split("/").filter(Boolean)[1];
 if (infoHash) {
-  document.getElementById("detail").hidden = false;
-  void startDetail(infoHash);
+  byId("detail").hidden = false;
+  startDetail(infoHash);
 } else {
-  document.getElementById("home").hidden = false;
+  byId("home").hidden = false;
   startHome();
 }

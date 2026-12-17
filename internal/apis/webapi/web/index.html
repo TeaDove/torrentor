@@ -3,56 +3,111 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Torrentor</title>
   <link rel="stylesheet" href="/assets/torrentor.css">
   <script type="module" src="/assets/torrentor.js"></script>
 </head>
 <body>
-  <main>
+  <header class="site-header">
+    <div class="shell site-toolbar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Torrentor
+      </a>
+      <div id="account-tools" hidden></div>
+    </div>
+  </header>
+
+  <main class="shell main">
     <section id="home" hidden>
-      <h1>Torrentor</h1>
-      <form id="magnet-form">
-        <label for="magnet">Magnet link</label>
-        <div class="form-controls">
-          <input id="magnet" type="text" required autocomplete="off" spellcheck="false">
-          <button id="add" type="submit" disabled>Add</button>
-        </div>
-      </form>
-      <p id="add-status" role="status" hidden></p>
-      <div class="section-header">
-        <h2>Torrents</h2>
-        <button id="refresh" type="button" class="secondary">Refresh</button>
+      <div class="page-heading">
+        <h1>Torrents</h1>
+        <button id="refresh" type="button" class="button secondary">Refresh</button>
       </div>
-      <p id="list-status" role="status">Loading torrents…</p>
-      <p id="delete-status" role="status" hidden></p>
-      <ul id="torrents" class="torrent-list"></ul>
-      <details class="stats" open>
-        <summary>Service stats</summary>
-        <pre id="stats">Loading stats…</pre>
-      </details>
+      <div class="dashboard">
+        <div class="download-list">
+          <form id="magnet-form" class="panel magnet-form">
+            <label for="magnet">Magnet link</label>
+            <div class="form-controls">
+              <input id="magnet" class="field" type="text" placeholder="magnet:?xt=…" required
+                inputmode="url" autocomplete="off" spellcheck="false">
+              <button id="add" type="submit" class="button primary" disabled>Add torrent</button>
+            </div>
+            <p id="add-status" class="feedback" role="status" hidden></p>
+          </form>
+
+          <section class="panel library" aria-label="Torrent list">
+            <div class="library-tools">
+              <label class="sr-only" for="torrent-search">Search torrents</label>
+              <input id="torrent-search" class="field" type="search" placeholder="Search torrents"
+                autocomplete="off" spellcheck="false">
+              <label class="sr-only" for="torrent-filter">Torrent status</label>
+              <select id="torrent-filter" class="field">
+                <option value="all">All statuses</option>
+                <option value="active">In progress</option>
+                <option value="complete">Completed</option>
+              </select>
+            </div>
+            <p id="list-status" class="list-feedback feedback" role="status">Loading torrents…</p>
+            <p id="delete-status" class="list-feedback feedback" role="status" hidden></p>
+            <ul id="torrents" class="torrent-list"></ul>
+          </section>
+        </div>
+
+        <aside id="service-stats" class="panel stats-panel" aria-labelledby="stats-heading">
+          <h2 id="stats-heading">Service stats</h2>
+          <p id="stats-status" class="feedback" role="status">Loading stats…</p>
+          <dl id="stats" class="metrics" hidden>
+            <div><dt>Torrents</dt><dd id="stat-torrents"></dd></div>
+            <div><dt>Files</dt><dd id="stat-files"></dd></div>
+            <div><dt>Total size</dt><dd id="stat-size"></dd></div>
+          </dl>
+          <p id="stat-started" class="stats-started" hidden></p>
+        </aside>
+      </div>
     </section>
+
     <section id="detail" hidden>
-      <a href="/">Back to torrents</a>
-      <h1 id="torrent-name">Torrent details</h1>
-      <p id="detail-status" role="status">Loading torrent details…</p>
+      <a class="back-link" href="/">← All torrents</a>
+      <div class="page-heading">
+        <h1 id="torrent-name">Torrent details</h1>
+        <button id="refresh-detail" type="button" class="button secondary">Refresh</button>
+      </div>
+      <p id="detail-status" class="feedback" role="status">Loading torrent details…</p>
       <div id="detail-content" hidden>
-        <dl id="torrent-info" class="torrent-info"></dl>
-        <h2 id="files-heading">Files</h2>
-        <p id="files-empty" hidden>No files found.</p>
-        <ul id="files" class="file-tree"></ul>
+        <dl id="torrent-info" class="panel torrent-info"></dl>
+        <section class="panel files-panel" aria-labelledby="files-heading">
+          <h2 id="files-heading">Files</h2>
+          <p id="files-empty" class="feedback" hidden>No files found.</p>
+          <ul id="files" class="file-tree"></ul>
+        </section>
       </div>
     </section>
     <noscript>Enable JavaScript to use Torrentor.</noscript>
   </main>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog" class="dialog-content">
+      <h2 id="delete-title">Delete torrent?</h2>
+      <p id="delete-name" class="delete-name"></p>
+      <p id="delete-description">This removes the torrent and its files from the server.</p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="button secondary" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="button danger">Delete files</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="player" aria-labelledby="video-title">
-    <div class="player-content">
-      <div class="section-header">
+    <div class="dialog-content player-content">
+      <div class="player-header">
         <h2 id="video-title"></h2>
         <form method="dialog">
-          <button type="submit" class="secondary">Close</button>
+          <button type="submit" class="button secondary">Close</button>
         </form>
       </div>
-      <p id="video-status" role="status" hidden></p>
+      <p id="video-status" class="feedback" role="status" hidden></p>
       <video id="video" controls preload="metadata" playsinline></video>
     </div>
   </dialog>
