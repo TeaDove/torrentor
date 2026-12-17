@@ -668,15 +668,23 @@ dialog::backdrop { background: #0c1713a0; }
   margin: 0.25rem 0.5rem 0.5rem;
 }
 
-.subtitle-delay-field {
-  display: flex;
-  align-items: center;
+.subtitle-range {
+  display: grid;
+  align-content: center;
+  gap: 0.2rem;
 }
 
-.subtitle-delay-field input {
+.subtitle-range input {
   width: 100%;
   margin: 0;
   accent-color: var(--accent);
+}
+
+.subtitle-size-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
 @media (max-width: 35.99rem) {

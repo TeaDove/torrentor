@@ -45,19 +45,17 @@
           <span>Subtitle delay</span><span class="setting-value" data-setting-value="delay">0.0 s</span>
         </summary>
         <label class="sr-only" for="watch-subtitle-delay">Subtitle delay</label>
-        <div class="field subtitle-delay-field">
+        <div class="field subtitle-range">
           <input id="watch-subtitle-delay" type="range" step="0.1" min="-120" max="120" value="0">
         </div>
       </details>
       <details id="subtitle-size-control" name="playback-setting">
         <summary><span>Subtitle size</span><span class="setting-value" data-setting-value="size"></span></summary>
         <label class="sr-only" for="watch-subtitle-size">Subtitle size</label>
-        <select id="watch-subtitle-size" class="field">
-          <option value="small">Small</option>
-          <option value="normal" selected>Normal</option>
-          <option value="large">Large</option>
-          <option value="largest">Extra large</option>
-        </select>
+        <div class="field subtitle-range">
+          <input id="watch-subtitle-size" type="range" min="0" max="3" step="1" value="1" aria-valuetext="Normal">
+          <div class="subtitle-size-ends" aria-hidden="true"><span>Small</span><span>Extra large</span></div>
+        </div>
       </details>
     </div>
   </main>

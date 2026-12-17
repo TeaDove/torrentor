@@ -8,7 +8,13 @@ const controls = document.getElementById("playback-tracks");
 const settingsButton = document.getElementById("playback-settings-button");
 const audioSelect = document.getElementById("watch-audio");
 const subtitleSelect = document.getElementById("watch-subtitles");
-const subtitleSizeSelect = document.getElementById("watch-subtitle-size");
+const subtitleSizeInput = document.getElementById("watch-subtitle-size");
+const subtitleSizes = [
+  { value: "small", label: "Small" },
+  { value: "normal", label: "Normal" },
+  { value: "large", label: "Large" },
+  { value: "largest", label: "Extra large" },
+];
 const subtitleDelayInput = document.getElementById("watch-subtitle-delay");
 const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const originalCueTimes = new WeakMap();
@@ -198,7 +204,9 @@ function showPlayer(tracks, preferences) {
   subtitleSelect.disabled = !hasSubtitles;
   document.getElementById("subtitles-control").hidden = !subtitles.length;
   document.getElementById("subtitle-size-control").hidden = !hasSubtitles;
-  setSubtitleSize(preferences.subtitleSize || "normal");
+  const subtitleSizeIndex = subtitleSizes.findIndex((size) => size.value === preferences.subtitleSize);
+  subtitleSizeInput.valueAsNumber = subtitleSizeIndex < 0 ? 1 : subtitleSizeIndex;
+  previewSubtitleSize();
   document.getElementById("subtitle-delay-control").hidden = !hasSubtitles;
   subtitleTimings = preferences.subtitleTiming ?? {};
 
@@ -223,14 +231,16 @@ function showPlayer(tracks, preferences) {
   settingsButton.hidden = !audio.length && !subtitles.length;
 }
 
-function setSubtitleSize(size) {
-  subtitleSizeSelect.value = size;
-  video.dataset.subtitleSize = size;
-  showSettingValue("size", subtitleSizeSelect.selectedOptions[0].text);
+function previewSubtitleSize() {
+  const { value, label } = subtitleSizes[subtitleSizeInput.valueAsNumber];
+  video.dataset.subtitleSize = value;
+  subtitleSizeInput.setAttribute("aria-valuetext", label);
+  showSettingValue("size", label);
+  return value;
 }
 
-function saveSubtitleSize(size) {
-  setSubtitleSize(size);
+function saveSubtitleSize() {
+  const size = previewSubtitleSize();
   pendingStyleSave = pendingStyleSave
     .then(() => request(appURL("api/settings/subtitles"), {
       method: "PUT",
@@ -365,7 +375,8 @@ subtitleSelect.addEventListener("change", () => {
   setSubtitle(subtitleSelect.value);
   saveChoice();
 });
-subtitleSizeSelect.addEventListener("change", () => saveSubtitleSize(subtitleSizeSelect.value));
+subtitleSizeInput.addEventListener("input", previewSubtitleSize);
+subtitleSizeInput.addEventListener("change", saveSubtitleSize);
 subtitleDelayInput.addEventListener("input", previewSubtitleDelay);
 subtitleDelayInput.addEventListener("change", saveSubtitleDelay);
 retry.addEventListener("click", () => void prepare(true));
