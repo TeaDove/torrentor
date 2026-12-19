@@ -101,7 +101,7 @@ func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
 	file.Completed = true
 	r.hashToTorrentMu.Unlock()
 
-	if !file.IsMatroskaVideo() {
+	if file.PlaybackFormat() == "" {
 		return
 	}
 

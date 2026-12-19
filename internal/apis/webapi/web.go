@@ -167,7 +167,7 @@ func (r *Presentation) renderHTML(document string, values ...string) string {
 func watchVideoAttributes(file *dto.FileEntity, media string, access roomAccess) string {
 	name, source := "media", media
 
-	if file.IsMatroskaVideo() {
+	if file.PlaybackFormat() != "" {
 		name, source = "playback", media+"/playback"
 
 		if !access.signedIn {

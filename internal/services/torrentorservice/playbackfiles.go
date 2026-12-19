@@ -28,7 +28,7 @@ func (r *Service) PlaybackAsset(hash metainfo.Hash, pathHash, name string) (stri
 	}
 
 	file, ok := download.entity.FileHashMap[pathHash]
-	if !ok || !file.IsMatroskaVideo() || !file.Completed {
+	if !ok || file.PlaybackFormat() == "" || !file.Completed {
 		return "", false
 	}
 
@@ -41,7 +41,7 @@ func (r *Service) PlaybackAsset(hash metainfo.Hash, pathHash, name string) (stri
 }
 
 func (r *Service) PlaybackSidecar(ctx context.Context, file *dto.FileEntity, pathHash string) ([]byte, error) {
-	if !file.IsMatroskaVideo() || !file.Completed {
+	if file.PlaybackFormat() == "" || !file.Completed {
 		return nil, ErrPlaybackUnavailable
 	}
 

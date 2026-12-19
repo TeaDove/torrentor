@@ -31,7 +31,12 @@ func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
 	content, err := os.ReadFile(fixture)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "second.mkv"), content, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "third.mkv"), content, 0o600))
+
+	avi := filepath.Join(folder, "third.AVI")
+	command = exec.CommandContext(t.Context(), "ffmpeg", "-nostdin", "-v", "error",
+		"-f", "lavfi", "-i", "color=black:s=64x64:r=10", "-f", "lavfi", "-i", "sine=frequency=440",
+		"-c:v", "mpeg4", "-threads:v", "1", "-c:a", "ac3", "-t", "1", avi)
+	require.NoError(t, command.Run())
 
 	info := metainfo.Info{PieceLength: 16 * 1024}
 	require.NoError(t, info.BuildFromFilePath(folder))

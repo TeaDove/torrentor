@@ -14,7 +14,7 @@ func (r *Presentation) roomVideoReady(video roomVideo) error {
 		return errors.WithStack(err)
 	}
 
-	if !file.IsMatroskaVideo() {
+	if file.PlaybackFormat() == "" {
 		return nil
 	}
 

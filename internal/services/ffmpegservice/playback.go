@@ -22,7 +22,7 @@ const (
 	streamMapOption = "map"
 )
 
-func (r *Service) PreparePlayback(ctx context.Context, source, directory string) (dto.PlaybackMedia, error) {
+func (r *Service) PreparePlayback(ctx context.Context, source, directory, format string) (dto.PlaybackMedia, error) {
 	metadata, err := r.ExportMetadata(ctx, source)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "probe playback source")
@@ -33,7 +33,7 @@ func (r *Service) PreparePlayback(ctx context.Context, source, directory string)
 		return dto.PlaybackMedia{}, errors.New("video stream not found")
 	}
 
-	err = r.segmentPlayback(ctx, source, directory, *video, audio)
+	err = r.segmentPlayback(ctx, source, directory, format, *video, audio)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "segment playback streams")
 	}
@@ -54,7 +54,7 @@ func (r *Service) PreparePlayback(ctx context.Context, source, directory string)
 
 	return dto.PlaybackMedia{
 		Audio:     tracks,
-		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, subtitles),
+		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, format, subtitles),
 	}, nil
 }
 
@@ -82,7 +82,7 @@ func playbackStreams(streams []dto.Stream) (*dto.Stream, []dto.Stream, []dto.Str
 
 func (*Service) segmentPlayback(
 	ctx context.Context,
-	source, directory string,
+	source, directory, format string,
 	video dto.Stream,
 	audio []dto.Stream,
 ) error {
@@ -121,7 +121,7 @@ func (*Service) segmentPlayback(
 		})
 	}
 
-	stream := playbackInput(source).Output("%v.m3u8", options).
+	stream := playbackInput(source, format).Output("%v.m3u8", options).
 		GlobalArgs("-nostdin", "-v", "error", "-filter_threads", "2")
 
 	return runFFmpeg(ctx, directory, stream)
@@ -129,7 +129,7 @@ func (*Service) segmentPlayback(
 
 func (r *Service) exportPlaybackSubtitles(
 	ctx context.Context,
-	source, directory string,
+	source, directory, format string,
 	streams []dto.Stream,
 ) []dto.MediaTrack {
 	tracks := make([]dto.MediaTrack, 0, len(streams))
@@ -137,7 +137,7 @@ func (r *Service) exportPlaybackSubtitles(
 	for _, stream := range streams {
 		track := describeTrack(stream)
 		if track.Available {
-			output := playbackInput(source).Output(
+			output := playbackInput(source, format).Output(
 				"subtitle-"+track.ID+".vtt",
 				ffmpeg.KwArgs{streamMapOption: inputStreamID(stream), "c:s": "webvtt"},
 			).GlobalArgs("-nostdin", "-v", "error")
@@ -184,8 +184,8 @@ func inputStreamID(stream dto.Stream) string {
 	return "0:" + strconv.Itoa(stream.Index)
 }
 
-func playbackInput(source string) *ffmpeg.Stream {
-	return ffmpeg.Input(source, ffmpeg.KwArgs{"f": "matroska", "protocol_whitelist": "file,pipe"})
+func playbackInput(source, format string) *ffmpeg.Stream {
+	return ffmpeg.Input(source, ffmpeg.KwArgs{"f": format, "protocol_whitelist": "file,pipe"})
 }
 
 func (*Service) ConvertSidecar(ctx context.Context, source, format string) ([]byte, error) {

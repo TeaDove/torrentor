@@ -41,10 +41,10 @@ type Playback struct {
 	Media *dto.PlaybackMedia `json:"media,omitempty"`
 }
 
-var ErrPlaybackUnavailable = errors.New("playback requires a completed MKV video")
+var ErrPlaybackUnavailable = errors.New("playback requires a completed MKV or AVI video")
 
 func (r *Service) Playback(file *dto.FileEntity) (Playback, error) {
-	if !file.IsMatroskaVideo() || !file.Completed {
+	if file.PlaybackFormat() == "" || !file.Completed {
 		return Playback{}, ErrPlaybackUnavailable
 	}
 
@@ -109,7 +109,7 @@ func (r *Service) StartPlayback(ctx context.Context, file *dto.FileEntity, retry
 }
 
 func (r *Service) ensurePlayback(ctx context.Context, file *dto.FileEntity, retry bool) error {
-	if !file.IsMatroskaVideo() || !file.Completed {
+	if file.PlaybackFormat() == "" || !file.Completed {
 		return ErrPlaybackUnavailable
 	}
 
@@ -230,7 +230,7 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, job
 		return errors.Wrap(err, "resolve playback source")
 	}
 
-	media, err := r.ffmpegService.PreparePlayback(ctx, source, partial)
+	media, err := r.ffmpegService.PreparePlayback(ctx, source, partial, file.PlaybackFormat())
 	if err != nil {
 		return errors.Wrap(err, "prepare playback tracks")
 	}

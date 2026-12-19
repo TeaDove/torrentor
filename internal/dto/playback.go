@@ -20,6 +20,21 @@ type PlaybackMedia struct {
 	Subtitles []MediaTrack `json:"subtitles"`
 }
 
-func (r *FileEntity) IsMatroskaVideo() bool {
-	return r.Mimetype == MatroskaMimeType || (r.IsVideo() && strings.EqualFold(filepath.Ext(r.Name), ".mkv"))
+func (r *FileEntity) PlaybackFormat() string {
+	if r.Mimetype == MatroskaMimeType {
+		return "matroska"
+	}
+
+	if !r.IsVideo() {
+		return ""
+	}
+
+	switch strings.ToLower(filepath.Ext(r.Name)) {
+	case ".mkv":
+		return "matroska"
+	case ".avi":
+		return "avi"
+	default:
+		return ""
+	}
 }
