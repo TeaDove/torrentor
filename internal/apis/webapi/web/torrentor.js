@@ -248,6 +248,8 @@ function showStats(serviceStats) {
   byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
   byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
   byId("stat-size").textContent = serviceStats.totalSize;
+  byId("stat-size-original").textContent = serviceStats.originalSize;
+  byId("stat-size-prepared").textContent = serviceStats.preparedSize;
   byId("stat-downloading").textContent = formatter.format(serviceStats.downloadingCount);
   byId("stat-seeding").textContent = formatter.format(serviceStats.seedingCount);
   byId("stat-download-speed").textContent = bytes(serviceStats.downloadRate) + "/s";
@@ -436,7 +438,19 @@ function fileRow(file, torrent, setPriority) {
   }
 
   const progress = node("td");
-  if (!file.completed) progress.append(node("div", fileStatus(file, torrent), "file-info"));
+  if (!file.completed) {
+    progress.append(node("div", fileStatus(file, torrent), "file-info"));
+  } else if (file.preparation) {
+    const labels = {
+      queued: "Queued for preparation",
+      preparing: "Preparing",
+      failed: "Preparation failed",
+    };
+    const label = labels[file.preparation];
+    if (label) {
+      progress.append(node("div", label + (file.originalReady ? " · Original ready" : ""), "file-info"));
+    }
+  }
   appendProgress(progress, file.progress, file.name + " download progress", file.completed);
 
   const actionsCell = node("td");

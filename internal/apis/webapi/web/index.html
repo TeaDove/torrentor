@@ -67,7 +67,16 @@
           <dl id="stats" class="metrics" hidden>
             <div><dt>Torrents</dt><dd id="stat-torrents"></dd></div>
             <div><dt>Files</dt><dd id="stat-files"></dd></div>
-            <div><dt>Total size</dt><dd id="stat-size"></dd></div>
+            <div class="size-metric" tabindex="0" aria-describedby="stat-size-breakdown">
+              <dt>Size</dt>
+              <dd>
+                <span id="stat-size"></span>
+                <span id="stat-size-breakdown" class="size-breakdown" role="tooltip">
+                  <span>Original torrents <strong id="stat-size-original"></strong></span>
+                  <span>Prepared media <strong id="stat-size-prepared"></strong></span>
+                </span>
+              </dd>
+            </div>
             <div><dt>Downloading</dt><dd id="stat-downloading"></dd></div>
             <div><dt>Seeding</dt><dd id="stat-seeding"></dd></div>
             <div><dt>Download speed</dt><dd id="stat-download-speed"></dd></div>

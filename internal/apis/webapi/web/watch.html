@@ -43,17 +43,34 @@
     </section>
     <p id="watch-status" class="feedback" role="status" hidden></p>
     <div id="playback-tracks" class="playback-tracks" popover role="group" aria-label="Playback settings">
-      <details id="audio-control" name="playback-setting">
+      <details id="quality-control" name="playback-setting">
+        <summary><span>Quality</span><span class="setting-value" data-setting-value="quality">Original</span></summary>
+        <div class="quality-options">
+          <label for="watch-quality">Video</label>
+          <select id="watch-quality" class="field">
+            <option value="">Original</option>
+            <option value="80">80% bitrate</option>
+            <option value="50">50% bitrate</option>
+          </select>
+          <label for="watch-sound">Sound</label>
+          <select id="watch-sound" class="field">
+            <option value="">Original</option>
+            <option value="mono">Mono</option>
+          </select>
+          <p id="prepare-times" class="feedback" aria-live="polite" hidden></p>
+        </div>
+      </details>
+      <details id="audio-control" name="playback-setting" hidden>
         <summary><span>Audio</span><span class="setting-value" data-setting-value="audio"></span></summary>
         <label class="sr-only" for="watch-audio">Audio</label>
         <select id="watch-audio" class="field"></select>
       </details>
-      <details id="subtitles-control" name="playback-setting">
+      <details id="subtitles-control" name="playback-setting" hidden>
         <summary><span>Subtitles</span><span class="setting-value" data-setting-value="subtitles"></span></summary>
         <label class="sr-only" for="watch-subtitles">Subtitles</label>
         <select id="watch-subtitles" class="field"></select>
       </details>
-      <details id="subtitle-delay-control" name="playback-setting">
+      <details id="subtitle-delay-control" name="playback-setting" hidden>
         <summary>
           <span>Subtitle delay</span><span class="setting-value" data-setting-value="delay">0.0 s</span>
         </summary>
@@ -62,7 +79,7 @@
           <input id="watch-subtitle-delay" type="range" step="0.1" min="-120" max="120" value="0">
         </div>
       </details>
-      <details id="subtitle-size-control" name="playback-setting">
+      <details id="subtitle-size-control" name="playback-setting" hidden>
         <summary><span>Subtitle size</span><span class="setting-value" data-setting-value="size"></span></summary>
         <label class="sr-only" for="watch-subtitle-size">Subtitle size</label>
         <div class="field subtitle-range">

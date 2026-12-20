@@ -18,8 +18,11 @@ import (
 )
 
 const (
-	videoPlaylist   = "video.m3u8"
-	streamMapOption = "map"
+	videoPlaylist       = "video.m3u8"
+	streamMapOption     = "map"
+	hlsFormat           = "hls"
+	initSegmentOption   = "hls_fmp4_init_filename"
+	playbackPixelFormat = "yuv420p"
 )
 
 func (r *Service) PreparePlayback(ctx context.Context, source, directory, format string) (dto.PlaybackMedia, error) {
@@ -95,28 +98,25 @@ func (*Service) segmentPlayback(
 	}
 
 	videoVariant := "v:0,name:video"
-	options := ffmpeg.KwArgs{
-		"f": "hls", "hls_time": 4, "hls_playlist_type": "vod", "hls_segment_type": "fmp4",
-		"hls_fmp4_init_filename": "init-%v.mp4", "hls_segment_filename": "segment-%v-%06d.m4s",
-		streamMapOption: mapping,
-	}
+	options := hlsOptions("init-%v.mp4", "segment-%v-%06d.m4s", "4")
+	options[streamMapOption] = mapping
 
 	if len(audio) > 0 {
 		videoVariant += ",agroup:sound"
 
 		maps.Copy(options, ffmpeg.KwArgs{"c:a": "aac", "profile:a": "aac_low", "ac": 2, "b:a": "160k"})
 	} else {
-		options["hls_fmp4_init_filename"] = "init-video.mp4"
+		options[initSegmentOption] = "init-video.mp4"
 	}
 
 	variants = append(variants, videoVariant)
 	options["var_stream_map"] = strings.Join(variants, " ")
 
-	if video.CodecName == "h264" && video.PixelFormat == "yuv420p" {
+	if video.CodecName == "h264" && video.PixelFormat == playbackPixelFormat {
 		options["c:v"] = "copy"
 	} else {
 		maps.Copy(options, ffmpeg.KwArgs{
-			"c:v": "libx264", "pix_fmt": "yuv420p", "preset": "veryfast", "crf": 22, "threads:v": 2,
+			"c:v": "libx264", "pix_fmt": playbackPixelFormat, "preset": "veryfast", "crf": 22, "threads:v": 2,
 			"vf": "pad=ceil(iw/2)*2:ceil(ih/2)*2", "force_key_frames": "expr:gte(t,n_forced*4)",
 		})
 	}
@@ -184,8 +184,20 @@ func inputStreamID(stream dto.Stream) string {
 	return "0:" + strconv.Itoa(stream.Index)
 }
 
+func hlsOptions(initFilename, segmentFilename, duration string) ffmpeg.KwArgs {
+	return ffmpeg.KwArgs{
+		"f": hlsFormat, "hls_time": duration, "hls_playlist_type": "vod", "hls_segment_type": "fmp4",
+		initSegmentOption: initFilename, "hls_segment_filename": segmentFilename,
+	}
+}
+
 func playbackInput(source, format string) *ffmpeg.Stream {
-	return ffmpeg.Input(source, ffmpeg.KwArgs{"f": format, "protocol_whitelist": "file,pipe"})
+	options := ffmpeg.KwArgs{"protocol_whitelist": "file,pipe"}
+	if format != "" {
+		options["f"] = format
+	}
+
+	return ffmpeg.Input(source, options)
 }
 
 func (*Service) ConvertSidecar(ctx context.Context, source, format string) ([]byte, error) {

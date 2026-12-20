@@ -31,6 +31,8 @@ type Service struct {
 	pendingOps      sync.WaitGroup
 	monitors        sync.WaitGroup
 	playbackSlot    chan struct{}
+	preparedUsageMu sync.Mutex
+	preparedUsage   preparedUsage
 
 	monitorContext context.Context
 	stopMonitors   context.CancelFunc

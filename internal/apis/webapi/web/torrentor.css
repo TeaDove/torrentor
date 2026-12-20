@@ -498,6 +498,36 @@ dd {
   font-variant-numeric: tabular-nums;
 }
 
+.size-metric {
+  position: relative;
+}
+
+.size-breakdown {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  inset: 100% 0 auto;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  text-align: start;
+}
+
+.size-breakdown > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.size-metric:hover .size-breakdown,
+.size-metric:focus .size-breakdown {
+  display: grid;
+  gap: 0.3rem;
+}
+
 .stats-started { margin-block-start: 0.625rem; }
 
 .back-link {
@@ -699,6 +729,19 @@ dialog::backdrop { background: #0c1713a0; }
 }
 
 .playback-tracks details[open] summary::after { transform: rotate(135deg); }
+
+.quality-options {
+  padding: 0.3rem 0.75rem 0.75rem;
+}
+
+.quality-options label {
+  display: block;
+  margin-block-start: 0.45rem;
+}
+
+.quality-options .field {
+  width: 100%;
+}
 
 .setting-value {
   overflow: hidden;

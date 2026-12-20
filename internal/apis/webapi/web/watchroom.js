@@ -107,7 +107,7 @@ function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
   if (host) video.controls = false;
 
   function applySnapshot() {
-    if (!snapshot || video.readyState === 0 || !joined || (host && hostReady)) return;
+    if (video.dataset.switchingMedia || !snapshot || video.readyState === 0 || !joined || (host && hostReady)) return;
 
     const elapsed = snapshot.playing ? (performance.now() - receivedAt) / 1000 : 0;
     const target = Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
@@ -136,7 +136,7 @@ function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
   }
 
   function publish(event) {
-    if (!hostReady || socket?.readyState !== WebSocket.OPEN) return;
+    if (video.dataset.switchingMedia || !hostReady || socket?.readyState !== WebSocket.OPEN) return;
 
     const playing = event !== "waiting" && !video.paused && !video.ended &&
       (event === "playing" || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
@@ -203,6 +203,10 @@ function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
   });
 
   video.addEventListener("loadedmetadata", applySnapshot);
+  video.addEventListener("watch-source-changed", () => {
+    hostReady = false;
+    applySnapshot();
+  });
 
   if (host) {
     for (const event of ["playing", "pause", "ended", "seeked", "ratechange", "waiting"]) {

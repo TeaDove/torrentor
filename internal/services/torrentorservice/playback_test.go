@@ -61,6 +61,9 @@ func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
 	require.Len(t, files, 3)
 
 	for _, file := range files {
+		require.Equal(t, string(PlaybackQueued), file.Preparation)
+		require.False(t, file.OriginalReady)
+
 		playback, err := service.Playback(file)
 		require.NoError(t, err)
 		require.Equal(t, PlaybackQueued, playback.State)
@@ -78,6 +81,10 @@ func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
 			playback, err := service.Playback(file)
 			require.NoError(collect, err)
 			require.Equal(collect, PlaybackReady, playback.State)
-		}, 10*time.Second, 25*time.Millisecond)
+
+			for _, profile := range []string{VideoSaver, VideoReduced} {
+				require.Equal(collect, PlaybackReady, playback.Profiles[profile].State)
+			}
+		}, 30*time.Second, 25*time.Millisecond)
 	}
 }

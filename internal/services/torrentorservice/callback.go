@@ -14,7 +14,7 @@ import (
 
 const completionCheckPeriod = 2 * time.Second
 
-func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity) {
+func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity, prewarm bool) {
 	pending := entity.FlatFiles()
 	if len(pending) == 0 {
 		return
@@ -24,7 +24,7 @@ func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity)
 	defer ticker.Stop()
 
 	for {
-		pending = r.markReadyFiles(ctx, pending)
+		pending = r.markReadyFiles(ctx, pending, prewarm)
 		if len(pending) == 0 {
 			break
 		}
@@ -50,6 +50,7 @@ func (r *Service) monitorTorrent(ctx context.Context, entity *dto.TorrentEntity)
 func (r *Service) markReadyFiles(
 	ctx context.Context,
 	pending []*dto.FileEntity,
+	prewarm bool,
 ) []*dto.FileEntity {
 	notReady := pending[:0]
 
@@ -64,7 +65,7 @@ func (r *Service) markReadyFiles(
 			continue
 		}
 
-		r.markFileReady(ctx, file)
+		r.markFileReady(ctx, file, prewarm)
 	}
 
 	return notReady
@@ -84,7 +85,7 @@ func fileVerified(file *torrent.File) bool {
 	return true
 }
 
-func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
+func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity, prewarm bool) {
 	var metadata dto.Metadata
 
 	if file.IsVideo() || strings.HasPrefix(file.Mimetype, "audio/") {
@@ -101,11 +102,11 @@ func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
 	file.Completed = true
 	r.hashToTorrentMu.Unlock()
 
-	if file.PlaybackFormat() == "" {
+	if !file.IsVideo() || (file.PlaybackFormat() == "" && !prewarm) {
 		return
 	}
 
-	err := r.ensurePlayback(ctx, file, false)
+	err := r.ensurePlayback(ctx, file, "", false, prewarm)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrDownloadNotFound) {
 		zerolog.Ctx(ctx).Error().Err(err).Object("file", file).Msg("playback.queue.failed")
 	}

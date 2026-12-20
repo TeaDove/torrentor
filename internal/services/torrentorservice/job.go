@@ -127,7 +127,7 @@ func (r *Service) restoreTorrent(ctx context.Context, infoHash metainfo.Hash) er
 		return errors.Wrap(err, "add saved torrent")
 	}
 
-	_, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC())
+	_, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC(), false)
 	if err != nil {
 		torrentObj.Drop()
 

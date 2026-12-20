@@ -38,7 +38,9 @@ func (r *Presentation) startPlayback(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	playback, err := r.torrentorService.StartPlayback(c.Context(), file, c.Query("retry") == "true")
+	playback, err := r.torrentorService.StartPlaybackProfile(
+		c.Context(), file, c.Query("profile"), c.Query("retry") == "true",
+	)
 	if err != nil {
 		return playbackError(err)
 	}
@@ -128,7 +130,23 @@ func (r *Presentation) playbackAsset(c fiber.Ctx) error {
 }
 
 func (r *Presentation) sendPlaybackAsset(c fiber.Ctx, hash metainfo.Hash, pathHash string) error {
-	path, ok := r.torrentorService.PlaybackAsset(hash, pathHash, c.Params("asset"))
+	asset := c.Params("asset")
+	profile := c.Params("profile")
+	video, audio := c.Query("video"), c.Query("audio")
+
+	if asset == "master.m3u8" && profile == "" && (video != "" || audio != "") {
+		master, err := r.torrentorService.PlaybackMaster(hash, pathHash, video, audio)
+		if err != nil {
+			return playbackError(err)
+		}
+
+		c.Set(fiber.HeaderContentType, "application/vnd.apple.mpegurl")
+		c.Set(fiber.HeaderCacheControl, noStore)
+
+		return c.Send(master)
+	}
+
+	path, ok := r.torrentorService.PlaybackAsset(hash, pathHash, profile, asset)
 	if !ok {
 		return fiber.ErrNotFound
 	}
@@ -176,6 +194,8 @@ func playbackError(err error) error {
 		return fiber.NewError(fiber.StatusNotFound, torrentNotFoundMessage)
 	case errors.Is(err, torrentorservice.ErrFileNotFound):
 		return fiber.NewError(fiber.StatusNotFound, "subtitle file not found")
+	case errors.Is(err, torrentorservice.ErrInvalidPlaybackProfile):
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	case errors.Is(err, torrentorservice.ErrPlaybackUnavailable):
 		return fiber.NewError(fiber.StatusConflict, torrentorservice.ErrPlaybackUnavailable.Error())
 	default:

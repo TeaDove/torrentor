@@ -165,17 +165,16 @@ func (r *Presentation) renderHTML(document string, values ...string) string {
 }
 
 func watchVideoAttributes(file *dto.FileEntity, media string, access roomAccess) string {
-	name, source := "media", media
-
-	if file.PlaybackFormat() != "" {
-		name, source = "playback", media+"/playback"
-
-		if !access.signedIn {
-			source = access.room.path() + "/playback"
-		}
+	source := media + "/playback"
+	if !access.signedIn {
+		source = access.room.path() + "/playback"
 	}
 
-	attributes := "data-" + name + "=\"" + html.EscapeString(source) + "\""
+	attributes := "data-playback=\"" + html.EscapeString(source) + "\""
+	if file.PlaybackFormat() == "" {
+		attributes += " data-media=\"" + html.EscapeString(media) + "\""
+	}
+
 	if access.room == nil {
 		return attributes + " autoplay"
 	}

@@ -35,7 +35,14 @@ func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEnti
 		return nil, false
 	}
 
-	return snapshotTorrent(download.entity), true
+	snapshot := snapshotTorrent(download.entity)
+	if len(download.playback) > 0 {
+		for _, file := range snapshot.FileHashMap {
+			annotatePreparation(download, file)
+		}
+	}
+
+	return snapshot, true
 }
 
 func (r *Service) ListOpenTorrents() []*dto.TorrentEntity {
@@ -176,6 +183,8 @@ func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
 	if err != nil {
 		return errors.Wrap(err, "remove unpacked files")
 	}
+
+	r.invalidatePreparedSize()
 
 	err = os.Remove(r.metadataPath(infoHash))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

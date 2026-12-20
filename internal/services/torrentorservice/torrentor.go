@@ -96,7 +96,7 @@ func (r *Service) registerResolvedTorrent(
 		return nil, errors.Wrap(err, "save torrent metadata")
 	}
 
-	entity, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC())
+	entity, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC(), true)
 	if err != nil {
 		torrentObj.Drop()
 
@@ -106,7 +106,9 @@ func (r *Service) registerResolvedTorrent(
 	return entity, nil
 }
 
-func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time) (*dto.TorrentEntity, error) {
+func (r *Service) startTorrent(
+	torrentObj *torrent.Torrent, createdAt time.Time, prewarm bool,
+) (*dto.TorrentEntity, error) {
 	entity, err := r.makeTorrentMeta(torrentObj)
 	if err != nil {
 		return nil, errors.Wrap(err, "create torrent entity")
@@ -131,7 +133,7 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 		defer close(done)
 		defer stop()
 
-		r.monitorTorrent(monitorContext, entity)
+		r.monitorTorrent(monitorContext, entity, prewarm)
 	})
 
 	return snapshot, nil
@@ -142,6 +144,8 @@ type ServiceStats struct {
 	TorrentsCount    int       `json:"torrentsCount"`
 	FilesCount       int       `json:"filesCount"`
 	TotalSize        string    `json:"totalSize"`
+	OriginalSize     string    `json:"originalSize"`
+	PreparedSize     string    `json:"preparedSize"`
 	DownloadsPaused  bool      `json:"downloadsPaused"`
 	UploadsPaused    bool      `json:"uploadsPaused"`
 	DownloadingCount int       `json:"downloadingCount"`
@@ -151,6 +155,8 @@ type ServiceStats struct {
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
+	prepared := r.preparedSize()
+
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
 
@@ -167,7 +173,12 @@ func (r *Service) makeTorrentStats() ServiceStats {
 
 	for _, download := range r.hashToTorrent {
 		entity := download.entity
-		size += entity.Size
+		if entity.Completed {
+			size += entity.Size
+		} else {
+			size += convutils.Byte(max(0, entity.Progress.BytesDownloaded))
+		}
+
 		stats.FilesCount += len(entity.FilePathMap)
 
 		switch {
@@ -179,7 +190,9 @@ func (r *Service) makeTorrentStats() ServiceStats {
 		}
 	}
 
-	stats.TotalSize = size.String()
+	stats.OriginalSize = size.String()
+	stats.PreparedSize = prepared.String()
+	stats.TotalSize = (size + prepared).String()
 
 	return stats
 }

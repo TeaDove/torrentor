@@ -27,6 +27,9 @@ type FileEntity struct {
 	Priority  bool             `json:"priority"`
 	Queued    bool             `json:"queued"`
 
+	Preparation   string `json:"preparation,omitempty"`
+	OriginalReady bool   `json:"originalReady,omitempty"`
+
 	Meta    Metadata       `json:"meta,omitempty"`
 	Obj     *torrent.File  `json:"-"`
 	Torrent *TorrentEntity `json:"-"`

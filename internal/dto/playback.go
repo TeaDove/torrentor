@@ -16,8 +16,10 @@ type MediaTrack struct {
 }
 
 type PlaybackMedia struct {
-	Audio     []MediaTrack `json:"audio"`
-	Subtitles []MediaTrack `json:"subtitles"`
+	PrepareMillis int64        `json:"prepareMillis,omitempty"`
+	Prewarm       bool         `json:"prewarm,omitempty"`
+	Audio         []MediaTrack `json:"audio"`
+	Subtitles     []MediaTrack `json:"subtitles"`
 }
 
 func (r *FileEntity) PlaybackFormat() string {
