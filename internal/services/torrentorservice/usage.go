@@ -1,6 +1,7 @@
 package torrentorservice
 
 import (
+	"context"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,10 @@ import (
 	"github.com/teadove/torrentor/internal/dto"
 )
 
-const preparedUsageInterval = time.Minute
+const (
+	preparedUsageInterval     = time.Minute
+	preparedUsageRefreshDelay = 15 * time.Second
+)
 
 type preparedUsage struct {
 	measuredAt time.Time
@@ -24,31 +28,64 @@ type preparedUsage struct {
 }
 
 func (r *Service) storageUsage() preparedUsage {
-	r.preparedUsageMu.Lock()
-	defer r.preparedUsageMu.Unlock()
+	r.preparedUsageMu.RLock()
+	defer r.preparedUsageMu.RUnlock()
 
-	if r.unpackDataDir == "" || time.Since(r.preparedUsage.measuredAt) < preparedUsageInterval {
-		return r.preparedUsage
+	return r.preparedUsage
+}
+
+func (r *Service) monitorPreparedUsage(ctx context.Context) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+
+	var changes <-chan struct{}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			r.refreshPreparedUsage(ctx)
+			changes = r.preparedUsageChanged
+
+			timer.Reset(preparedUsageInterval)
+		case <-changes:
+			changes = nil
+
+			timer.Reset(preparedUsageRefreshDelay)
+		}
+	}
+}
+
+func (r *Service) refreshPreparedUsage(ctx context.Context) {
+	usage, err := preparedDirectoryUsage(ctx, r.unpackDataDir)
+
+	if ctx.Err() != nil {
+		return
 	}
 
-	usage, err := preparedDirectoryUsage(r.unpackDataDir)
+	previous := r.storageUsage()
+
 	if err != nil {
-		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("playback.storage.failed")
-		usage = r.preparedUsage
-	}
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("playback.storage.failed")
 
-	usage.measuredAt = time.Now()
+		usage = previous
+	} else {
+		usage.measuredAt = time.Now()
+	}
 
 	freeSize, err := availableStorage(r.torrentDataDir)
 	if err != nil {
-		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("storage.free.failed")
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("storage.free.failed")
+
+		usage.freeSize = previous.freeSize
 	} else {
 		usage.freeSize = new(freeSize)
 	}
 
+	r.preparedUsageMu.Lock()
 	r.preparedUsage = usage
-
-	return usage
+	r.preparedUsageMu.Unlock()
 }
 
 func (r *Service) AddPreparedSizes(torrents ...*dto.TorrentEntity) {
@@ -57,6 +94,7 @@ func (r *Service) AddPreparedSizes(torrents ...*dto.TorrentEntity) {
 	for _, torrent := range torrents {
 		hash := torrent.InfoHash.String()
 		torrent.PreparedSize = usage.torrents[hash]
+		torrent.PreparedSizePending = usage.measuredAt.IsZero()
 
 		for _, file := range torrent.FileHashMap {
 			file.PreparedSize = usage.files[hash+"/"+file.PathHash]
@@ -64,10 +102,15 @@ func (r *Service) AddPreparedSizes(torrents ...*dto.TorrentEntity) {
 	}
 }
 
-func preparedDirectoryUsage(directory string) (preparedUsage, error) {
+func preparedDirectoryUsage(ctx context.Context, directory string) (preparedUsage, error) {
 	usage := preparedUsage{torrents: make(map[string]convutils.Byte), files: make(map[string]convutils.Byte)}
 
 	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+		ctxErr := ctx.Err()
+		if ctxErr != nil {
+			return errors.Wrap(ctxErr, "stop measuring prepared media")
+		}
+
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) {
 				return nil
@@ -119,7 +162,8 @@ func (r *preparedUsage) add(path string, size convutils.Byte) {
 }
 
 func (r *Service) invalidatePreparedSize() {
-	r.preparedUsageMu.Lock()
-	r.preparedUsage.measuredAt = time.Time{}
-	r.preparedUsageMu.Unlock()
+	select {
+	case r.preparedUsageChanged <- struct{}{}:
+	default:
+	}
 }

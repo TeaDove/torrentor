@@ -22,17 +22,18 @@ type Service struct {
 	torrentSupplier *torrentsupplier.Supplier
 	ffmpegService   *ffmpegservice.Service
 
-	hashToTorrent   map[metainfo.Hash]*activeDownload
-	hashToTorrentMu sync.RWMutex
-	controls        downloadControls
-	traffic         transferSample
-	torrentOpsMu    sync.Mutex
-	torrentOps      map[metainfo.Hash]chan struct{}
-	pendingOps      sync.WaitGroup
-	monitors        sync.WaitGroup
-	playbackSlot    chan struct{}
-	preparedUsageMu sync.Mutex
-	preparedUsage   preparedUsage
+	hashToTorrent        map[metainfo.Hash]*activeDownload
+	hashToTorrentMu      sync.RWMutex
+	controls             downloadControls
+	traffic              transferSample
+	torrentOpsMu         sync.Mutex
+	torrentOps           map[metainfo.Hash]chan struct{}
+	pendingOps           sync.WaitGroup
+	monitors             sync.WaitGroup
+	playbackSlot         chan struct{}
+	preparedUsageMu      sync.RWMutex
+	preparedUsageChanged chan struct{}
+	preparedUsage        preparedUsage
 
 	monitorContext context.Context
 	stopMonitors   context.CancelFunc
@@ -54,15 +55,16 @@ func NewService(
 	startedAt time.Time,
 ) (*Service, error) {
 	r := &Service{
-		torrentSupplier: torrentSupplier,
-		ffmpegService:   ffmpegService,
-		torrentDataDir:  torrentDataDir,
-		unpackDataDir:   unpackDataDir,
-		startedAt:       startedAt,
-		hashToTorrent:   make(map[metainfo.Hash]*activeDownload),
-		torrentOps:      make(map[metainfo.Hash]chan struct{}),
-		playbackSlot:    make(chan struct{}, playbackParallelism),
-		metadataDir:     filepath.Join(torrentDataDir, ".torrentor-metadata"),
+		torrentSupplier:      torrentSupplier,
+		ffmpegService:        ffmpegService,
+		torrentDataDir:       torrentDataDir,
+		unpackDataDir:        unpackDataDir,
+		startedAt:            startedAt,
+		hashToTorrent:        make(map[metainfo.Hash]*activeDownload),
+		torrentOps:           make(map[metainfo.Hash]chan struct{}),
+		playbackSlot:         make(chan struct{}, playbackParallelism),
+		preparedUsageChanged: make(chan struct{}, 1),
+		metadataDir:          filepath.Join(torrentDataDir, ".torrentor-metadata"),
 	}
 
 	err := os.MkdirAll(r.unpackDataDir, os.ModePerm)
@@ -107,6 +109,7 @@ func NewService(
 		counters.BytesReadUsefulData.Int64(), counters.BytesWrittenData.Int64())
 
 	r.monitors.Go(func() { r.monitorProgress(monitorContext) })
+	r.monitors.Go(func() { r.monitorPreparedUsage(monitorContext) })
 
 	return r, nil
 }

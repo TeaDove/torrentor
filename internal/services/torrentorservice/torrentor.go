@@ -158,9 +158,10 @@ type ServiceStats struct {
 }
 
 type ServiceStorage struct {
-	Original  convutils.Byte  `json:"original"`
-	Prepared  convutils.Byte  `json:"prepared"`
-	Available *convutils.Byte `json:"available,omitempty"`
+	Original        convutils.Byte  `json:"original"`
+	Prepared        convutils.Byte  `json:"prepared"`
+	PreparedPending bool            `json:"preparedPending,omitempty"`
+	Available       *convutils.Byte `json:"available,omitempty"`
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
@@ -203,7 +204,9 @@ func (r *Service) makeTorrentStats() ServiceStats {
 	stats.OriginalSize = size.String()
 	stats.PreparedSize = usage.bytes.String()
 	stats.TotalSize = (size + usage.bytes).String()
-	stats.Storage = ServiceStorage{Original: size, Prepared: usage.bytes, Available: usage.freeSize}
+	stats.Storage = ServiceStorage{
+		Original: size, Prepared: usage.bytes, Available: usage.freeSize, PreparedPending: usage.measuredAt.IsZero(),
+	}
 
 	if usage.freeSize != nil {
 		stats.FreeSize = usage.freeSize.String()

@@ -38,6 +38,10 @@ function storageSize(value) {
   return amount + " " + units[unit];
 }
 
+function storageTotal(value, pending) {
+  return (pending ? "≥ " : "") + storageSize(value);
+}
+
 const sizeBreakdown = byId("size-breakdown");
 let sizeAnchor;
 
@@ -51,17 +55,20 @@ function showSizeBreakdown(anchor) {
   if (sizeAnchor !== anchor) hideSizeBreakdown();
 
   sizeAnchor = anchor;
-  const { storageOriginal, storagePrepared, storageAvailable } = anchor.dataset;
+  const { storageOriginal, storagePrepared, storageAvailable, storagePending } = anchor.dataset;
+  const original = Number(storageOriginal);
+  const prepared = Number(storagePrepared);
+  const pending = storagePending === "true";
   const entries = [
-    ["Original", Number(storageOriginal)],
-    ["Prepared", Number(storagePrepared)],
-    ["Total", Number(storageOriginal) + Number(storagePrepared)],
+    ["Original", storageSize(original)],
+    ["Prepared", pending ? "Measuring…" : storageSize(prepared)],
+    ["Total", storageTotal(original + prepared, pending)],
   ];
-  if (storageAvailable !== undefined) entries.push(["Available space", Number(storageAvailable)]);
+  if (storageAvailable !== undefined) entries.push(["Available space", storageSize(Number(storageAvailable))]);
 
   sizeBreakdown.replaceChildren(...entries.map(([label, amount]) => {
     const row = node("div");
-    row.append(node("span", label), node("strong", storageSize(amount)));
+    row.append(node("span", label), node("strong", amount));
     return row;
   }));
 
@@ -76,9 +83,10 @@ function showSizeBreakdown(anchor) {
   sizeBreakdown.style.top = (below + height <= innerHeight ? below : Math.max(6, rect.top - height - 5)) + "px";
 }
 
-function describeSize(anchor, original, prepared, available) {
+function describeSize(anchor, original, prepared, pending, available) {
   anchor.dataset.storageOriginal = original;
   anchor.dataset.storagePrepared = prepared;
+  anchor.dataset.storagePending = Boolean(pending);
   if (Number.isFinite(available)) anchor.dataset.storageAvailable = available;
   else delete anchor.dataset.storageAvailable;
 
@@ -97,10 +105,10 @@ function describeSize(anchor, original, prepared, available) {
   if (sizeAnchor === anchor) showSizeBreakdown(anchor);
 }
 
-function sizeValue(entry) {
-  const value = node("span", storageSize(totalSize(entry)), "storage-value");
+function sizeValue(entry, pending = entry.preparedSizePending) {
+  const value = node("span", storageTotal(totalSize(entry), pending), "storage-value");
   value.tabIndex = 0;
-  describeSize(value, entry.size, entry.preparedSize ?? 0);
+  describeSize(value, entry.size, entry.preparedSize ?? 0, pending);
   return value;
 }
 
@@ -350,8 +358,8 @@ function showStats(serviceStats) {
   byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
   byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
   const storage = serviceStats.storage;
-  byId("stat-size").textContent = storageSize(storage.original + storage.prepared);
-  describeSize(byId("stat-storage"), storage.original, storage.prepared, storage.available);
+  byId("stat-size").textContent = storageTotal(storage.original + storage.prepared, storage.preparedPending);
+  describeSize(byId("stat-storage"), storage.original, storage.prepared, storage.preparedPending, storage.available);
   renderPrepareStats(byId("stat-prepare"), serviceStats.preparation);
   byId("stat-downloading").textContent = formatter.format(serviceStats.downloadingCount);
   byId("stat-seeding").textContent = formatter.format(serviceStats.seedingCount);
@@ -562,7 +570,7 @@ function fileRow(file, torrent, setPriority) {
   appendProgress(progress, file.progress, file.name + " download progress", file.completed);
 
   const size = node("td");
-  size.append(sizeValue(file));
+  size.append(sizeValue(file, torrent.preparedSizePending));
   const actionsCell = node("td");
   row.append(name, size, viewing, progress, actionsCell);
 
