@@ -18,7 +18,9 @@ type TorrentEntity struct {
 	FilePathMap map[string]*FileEntity `json:"filePathMap,omitempty"`
 	FileHashMap map[string]*FileEntity `json:"-"`
 
-	Size convutils.Byte `json:"size"`
+	Size         convutils.Byte `json:"size"`
+	PreparedSize convutils.Byte `json:"preparedSize"`
+	Prepare      PrepareOptions `json:"prepare"`
 
 	InfoHash       metainfo.Hash    `json:"infoHash"`
 	Completed      bool             `json:"completed"`

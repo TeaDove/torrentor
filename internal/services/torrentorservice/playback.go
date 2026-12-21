@@ -40,7 +40,6 @@ type playbackJob struct {
 	done      chan struct{}
 	startedAt time.Time
 	failed    bool
-	prewarm   bool
 }
 
 type PrepareProgress struct {
@@ -83,6 +82,12 @@ func (r *Service) Playback(file *dto.FileEntity) (Playback, error) {
 	result.PrepareProgress = PrepareProgress{State: PlaybackReady, Elapsed: media.PrepareMillis}
 
 	for variant := range statuses {
+		if variant == AudioMono && len(media.Audio) == 0 {
+			statuses[variant] = PrepareProgress{State: PlaybackIdle}
+
+			continue
+		}
+
 		ready, err := readVariantProgress(file, variant)
 		if err == nil {
 			statuses[variant] = ready
@@ -107,9 +112,16 @@ func (r *Service) playbackStatuses(file *dto.FileEntity) (map[string]PrepareProg
 		return nil, ErrDownloadNotFound
 	}
 
+	options := r.controls.Torrents[file.Torrent.InfoHash.String()].Prepare
 	statuses := make(map[string]PrepareProgress, 4)
-	for _, variant := range []string{"", VideoReduced, VideoSaver, AudioMono} {
-		statuses[variant] = jobProgress(download.playback[playbackKey(file, variant)])
+
+	for _, variant := range playbackProfiles() {
+		progress := jobProgress(download.playback[playbackKey(file, variant)])
+		if wantsPlayback(options, variant) && progress.State == PlaybackIdle {
+			progress.State = PlaybackQueued
+		}
+
+		statuses[variant] = progress
 	}
 
 	return statuses, nil
@@ -126,21 +138,6 @@ func jobProgress(job *playbackJob) PrepareProgress {
 	default:
 		return PrepareProgress{State: PlaybackPreparing, Elapsed: time.Since(job.startedAt).Milliseconds()}
 	}
-}
-
-func (r *Service) StartPlayback(ctx context.Context, file *dto.FileEntity, retry bool) (Playback, error) {
-	return r.StartPlaybackProfile(ctx, file, "", retry)
-}
-
-func (r *Service) StartPlaybackProfile(
-	ctx context.Context, file *dto.FileEntity, variant string, retry bool,
-) (Playback, error) {
-	err := r.ensurePlayback(ctx, file, variant, retry, false)
-	if err != nil {
-		return Playback{}, errors.Wrap(err, "schedule playback")
-	}
-
-	return r.Playback(file)
 }
 
 func readPlaybackMedia(file *dto.FileEntity) (dto.PlaybackMedia, error) {

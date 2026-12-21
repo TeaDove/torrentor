@@ -15,129 +15,119 @@ import (
 
 var ErrInvalidPlaybackProfile = errors.New("invalid playback profile")
 
-func (r *Service) ensurePlayback(
-	ctx context.Context, file *dto.FileEntity, variant string, retry, prewarm bool,
-) error {
-	if !file.IsVideo() || !file.Completed {
-		return ErrPlaybackUnavailable
-	}
-
-	release, err := r.beginTorrentOperation(ctx, file.Torrent.InfoHash)
-	if err != nil {
-		return errors.Wrap(err, "start playback operation")
-	}
-
-	defer release()
-
-	media, err := readPlaybackMedia(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.Wrap(err, "check original playback")
-	}
-
-	originalReady := err == nil
-
-	if variant != "" && !originalReady {
-		return ErrPlaybackUnavailable
-	}
-
-	if variant != "" {
-		return r.queueProfile(file, variant, retry, media)
-	}
-
-	r.hashToTorrentMu.Lock()
-	defer r.hashToTorrentMu.Unlock()
-
-	download := r.hashToTorrent[file.Torrent.InfoHash]
-	if download == nil || download.removing {
-		return ErrDownloadNotFound
-	}
-
-	_, err = os.Stat(filepath.Join(playbackDirectory(file), playbackManifest))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.Wrap(err, "check original playback cache")
-	}
-
-	if err == nil {
-		if prewarm || media.Prewarm {
-			r.prewarmProfilesLocked(download, file)
-		}
-
-		return nil
-	}
-
-	r.queuePlaybackLocked(download, file, "", retry, prewarm)
-
-	return nil
+func playbackProfiles() [4]string {
+	return [4]string{"", VideoSaver, VideoReduced, AudioMono}
 }
 
-func (r *Service) queueProfile(file *dto.FileEntity, variant string, retry bool, media dto.PlaybackMedia) error {
-	if !validProfile(variant) || (variant == AudioMono && len(media.Audio) == 0) {
-		return ErrInvalidPlaybackProfile
+func wantsPlayback(options dto.PrepareOptions, variant string) bool {
+	switch variant {
+	case "":
+		return options != (dto.PrepareOptions{})
+	case VideoSaver:
+		return options.Saver
+	case VideoReduced:
+		return options.Reduced
+	default:
+		return options.Mono
 	}
-
-	r.hashToTorrentMu.Lock()
-	defer r.hashToTorrentMu.Unlock()
-
-	download := r.hashToTorrent[file.Torrent.InfoHash]
-	if download == nil || download.removing {
-		return ErrDownloadNotFound
-	}
-
-	_, err := os.Stat(filepath.Join(playbackDirectory(file), variant, variantManifest))
-	if err == nil {
-		return nil
-	}
-
-	if !errors.Is(err, os.ErrNotExist) {
-		return errors.Wrap(err, "check playback profile")
-	}
-
-	r.queuePlaybackLocked(download, file, variant, retry, false)
-
-	return nil
 }
 
 func validProfile(variant string) bool {
 	return variant == VideoReduced || variant == VideoSaver || variant == AudioMono
 }
 
-func (r *Service) prewarmProfilesLocked(download *activeDownload, file *dto.FileEntity) {
-	for _, variant := range []string{VideoSaver, VideoReduced} {
-		job := download.playback[playbackKey(file, variant)]
-		if job != nil && job.failed {
+func (r *Service) reconcilePlaybackLocked(download *activeDownload, file *dto.FileEntity) {
+	if !file.IsVideo() || !file.Completed || download.removing {
+		return
+	}
+
+	options := r.controls.Torrents[file.Torrent.InfoHash.String()].Prepare
+	if cancelDisabledProfiles(download, file, options) || options == (dto.PrepareOptions{}) {
+		return
+	}
+
+	for _, variant := range playbackProfiles() {
+		if !wantsPlayback(options, variant) {
 			continue
 		}
 
-		_, err := os.Stat(filepath.Join(playbackDirectory(file), variant, variantManifest))
-		if errors.Is(err, os.ErrNotExist) {
-			r.queuePlaybackLocked(download, file, variant, false, variant == VideoSaver)
-
-			return
+		if !r.profileNeedsPreparation(download, file, variant) {
+			continue
 		}
 
-		if err != nil {
-			zerolog.Ctx(r.monitorContext).Warn().Err(err).Str("profile", variant).Msg("playback.prewarm.failed")
-		}
+		r.queuePlaybackLocked(download, file, variant)
+
+		return
 	}
+}
+
+func cancelDisabledProfiles(download *activeDownload, file *dto.FileEntity, options dto.PrepareOptions) bool {
+	var active bool
+
+	for _, variant := range playbackProfiles() {
+		key := playbackKey(file, variant)
+		job := download.playback[key]
+
+		if job == nil {
+			continue
+		}
+
+		if !wantsPlayback(options, variant) {
+			if job.failed {
+				delete(download.playback, key)
+			} else {
+				job.cancel()
+			}
+		}
+
+		active = active || !job.failed
+	}
+
+	return active
+}
+
+func (r *Service) profileNeedsPreparation(download *activeDownload, file *dto.FileEntity, variant string) bool {
+	filename := filepath.Join(playbackDirectory(file), variant, variantManifest)
+
+	if variant == "" {
+		filename = filepath.Join(playbackDirectory(file), playbackManifest)
+	}
+
+	if download.playback[playbackKey(file, variant)] != nil {
+		return false
+	}
+
+	_, err := os.Stat(filename)
+	if !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			zerolog.Ctx(r.monitorContext).Warn().Err(err).Str("profile", variant).Msg("playback.inspect.failed")
+		}
+
+		return false
+	}
+
+	if variant == "" {
+		return true
+	}
+
+	media, err := readPlaybackMedia(file)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("playback.load.failed")
+		}
+
+		return false
+	}
+
+	return variant != AudioMono || len(media.Audio) > 0
 }
 
 func playbackKey(file *dto.FileEntity, variant string) string {
 	return file.PathHash + "/" + variant
 }
 
-func (r *Service) queuePlaybackLocked(
-	download *activeDownload, file *dto.FileEntity, variant string, retry, prewarm bool,
-) {
+func (r *Service) queuePlaybackLocked(download *activeDownload, file *dto.FileEntity, variant string) {
 	if r.monitorContext.Err() != nil {
-		return
-	}
-
-	key := playbackKey(file, variant)
-
-	current := download.playback[key]
-	if current != nil && (!retry || !current.failed) {
-		current.prewarm = current.prewarm || prewarm
-
 		return
 	}
 
@@ -146,8 +136,8 @@ func (r *Service) queuePlaybackLocked(
 	}
 
 	jobContext, cancel := context.WithCancel(r.monitorContext)
-	job := &playbackJob{cancel: cancel, done: make(chan struct{}), prewarm: prewarm}
-	download.playback[key] = job
+	job := &playbackJob{cancel: cancel, done: make(chan struct{})}
+	download.playback[playbackKey(file, variant)] = job
 
 	r.pendingOps.Go(func() { r.runPlaybackJob(jobContext, download, file, variant, job) })
 }
@@ -170,15 +160,13 @@ func (r *Service) runPlaybackJob(
 		return
 	}
 
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		job.failed = true
 	} else {
 		delete(download.playback, playbackKey(file, variant))
 	}
 
-	if job.prewarm && (variant == VideoSaver || (variant == "" && err == nil)) {
-		r.prewarmProfilesLocked(download, file)
-	}
+	r.reconcilePlaybackLocked(download, file)
 }
 
 func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, variant string, job *playbackJob) error {
@@ -198,7 +186,6 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 
 	r.hashToTorrentMu.Lock()
 	job.startedAt = startedAt
-	prewarm := job.prewarm
 	r.hashToTorrentMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
@@ -226,7 +213,7 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 		r.invalidatePreparedSize()
 	}()
 
-	err = r.encodePlayback(ctx, file, variant, partial, startedAt, prewarm)
+	err = r.encodePlayback(ctx, file, variant, partial, startedAt)
 	if err != nil {
 		return errors.Wrap(err, "prepare playback tracks")
 	}
@@ -237,7 +224,7 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 }
 
 func (r *Service) encodePlayback(
-	ctx context.Context, file *dto.FileEntity, variant, directory string, startedAt time.Time, prewarm bool,
+	ctx context.Context, file *dto.FileEntity, variant, directory string, startedAt time.Time,
 ) error {
 	source, err := filepath.Abs(file.Location())
 	if err != nil {
@@ -251,7 +238,6 @@ func (r *Service) encodePlayback(
 		}
 
 		media.PrepareMillis = time.Since(startedAt).Milliseconds()
-		media.Prewarm = prewarm
 
 		return writePlaybackMetadata(directory, playbackManifest, media)
 	}
@@ -314,7 +300,6 @@ func annotatePreparation(download *activeDownload, file *dto.FileEntity) {
 
 	if state != PlaybackIdle {
 		file.Preparation = string(state)
-		file.OriginalReady = file.PlaybackFormat() == "" || original == nil
 	}
 }
 

@@ -24,6 +24,17 @@ function bytes(value) {
   return amount + " " + units[unit];
 }
 
+function totalSize(entry) {
+  return entry.size + (entry.preparedSize ?? 0);
+}
+
+function sizeEquation(entry) {
+  const size = node("span", bytes(entry.size) + " + " + bytes(entry.preparedSize) + " = " +
+    bytes(totalSize(entry)), "storage-equation");
+  size.title = "Original + Prepared = Total";
+  return size;
+}
+
 function date(value, includeTime = true) {
   const timestamp = new Date(value);
   if (Number.isNaN(timestamp.getTime())) return "Unknown date";
@@ -192,7 +203,9 @@ function torrentRow(torrent) {
   dateCell.append(created);
 
   const row = node("tr");
-  row.append(name, state, node("td", bytes(torrent.size)), transfer, dateCell);
+  const size = node("td");
+  size.append(sizeEquation(torrent));
+  row.append(name, state, size, transfer, dateCell);
   return row;
 }
 
@@ -206,7 +219,7 @@ function startList() {
   const sort = setupTableSort(table, {
     name: (torrent) => torrent.name || torrent.infoHash,
     status: torrentStatus,
-    size: (torrent) => torrent.size,
+    size: totalSize,
     progress: (torrent) => percent(torrent.progress),
     created: (torrent) => Date.parse(torrent.createdAt) || 0,
   }, "name", 1, render);
@@ -247,7 +260,12 @@ function showStats(serviceStats) {
   const formatter = new Intl.NumberFormat();
   byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
   byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
-  byId("stat-size").textContent = serviceStats.totalSize;
+  byId("stat-size").textContent = serviceStats.originalSize + " + " + serviceStats.preparedSize +
+    " = " + serviceStats.totalSize;
+  byId("stat-size-free").textContent = serviceStats.freeSize ? "/ " + serviceStats.freeSize + " free" : "";
+  byId("stat-size-total").textContent = serviceStats.totalSize;
+  byId("stat-free-breakdown").hidden = !serviceStats.freeSize;
+  byId("stat-free-value").textContent = serviceStats.freeSize || "";
   byId("stat-size-original").textContent = serviceStats.originalSize;
   byId("stat-size-prepared").textContent = serviceStats.preparedSize;
   byId("stat-downloading").textContent = formatter.format(serviceStats.downloadingCount);
@@ -386,7 +404,7 @@ function renderFacts(torrent) {
   appendProgress(progress, torrent.progress, "Torrent download progress", torrent.completed);
 
   facts.replaceChildren();
-  addFact(facts, "Size", bytes(torrent.size));
+  addFact(facts, "Size", sizeEquation(torrent));
   addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Added", date(torrent.createdAt));
   addFact(facts, "Info hash", torrent.infoHash, "info-hash");
@@ -448,13 +466,15 @@ function fileRow(file, torrent, setPriority) {
     };
     const label = labels[file.preparation];
     if (label) {
-      progress.append(node("div", label + (file.originalReady ? " · Original ready" : ""), "file-info"));
+      progress.append(node("div", label, "file-info"));
     }
   }
   appendProgress(progress, file.progress, file.name + " download progress", file.completed);
 
+  const size = node("td");
+  size.append(video || file.preparedSize ? sizeEquation(file) : bytes(file.size));
   const actionsCell = node("td");
-  row.append(name, node("td", bytes(file.size)), viewing, progress, actionsCell);
+  row.append(name, size, viewing, progress, actionsCell);
 
   if (!/^[A-Za-z0-9_-]+={0,2}$/.test(file.pathHash ?? "")) return row;
 
@@ -558,13 +578,14 @@ function startDetail(encodedHash) {
   const pause = byId("pause-torrent");
   const pauseSeeding = byId("pause-torrent-seeding");
   const deleteButton = byId("delete-torrent");
+  const prepareOptions = [...document.querySelectorAll("[data-prepare-option]")];
   const search = byId("file-search");
   let torrent;
   let busy = false;
   let revision = 0;
   const sort = setupTableSort(byId("files").closest("table"), {
     name: (file) => file.name || file.path,
-    size: (file) => file.size,
+    size: totalSize,
     viewing: (file) => {
       if (!file.mimetype?.startsWith("video/")) return 0;
       const history = torrent.watchProgress?.[file.pathHash];
@@ -586,6 +607,13 @@ function startDetail(encodedHash) {
     pause.disabled = disabled;
     pauseSeeding.disabled = disabled;
     deleteButton.disabled = disabled;
+    const prepare = torrent?.prepare ?? {};
+    const needsOriginal = Boolean(prepare.reduced || prepare.saver || prepare.mono);
+    for (const input of prepareOptions) {
+      const required = input.dataset.prepareOption === "original" && needsOriginal;
+      if (!disabled) input.checked = required || Boolean(prepare[input.dataset.prepareOption]);
+      input.disabled = disabled || required;
+    }
     for (const button of byId("files").querySelectorAll("[data-priority]")) button.disabled = disabled;
   }
 
@@ -634,6 +662,15 @@ function startDetail(encodedHash) {
 
   function setPriority(path, priority) {
     return change(() => updateBoolean(path + "/priority", { priority }), "Could not change file priority.");
+  }
+
+  for (const input of prepareOptions) {
+    input.addEventListener("change", () => {
+      if (!torrent) return;
+      const options = { ...torrent.prepare, [input.dataset.prepareOption]: input.checked };
+      void change(() => updateBoolean(torrentURL(torrent.infoHash) + "/prepare", options),
+        "Could not update Prepare settings.");
+    });
   }
 
   search.addEventListener("input", render);

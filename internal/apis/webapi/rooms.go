@@ -40,7 +40,6 @@ func (r *Presentation) registerRoomRoutes(ctx context.Context, site fiber.Router
 	rooms.Delete("/:room", r.requireSession, r.endRoom)
 	rooms.Get("/:room/file", r.roomAccess, sandboxFileResponse, r.roomFile)
 	rooms.Get("/:room/playback", r.roomAccess, r.roomPlayback)
-	rooms.Put("/:room/playback", r.roomAccess, r.roomPlayback)
 	rooms.Get("/:room/playback/media/:asset", r.roomAccess, sandboxFileResponse, r.roomPlaybackAsset)
 	rooms.Get("/:room/playback/media/:profile/:asset", r.roomAccess, sandboxFileResponse, r.roomPlaybackAsset)
 	rooms.Get("/:room/playback/subtitles/:subtitleHash", r.roomAccess, sandboxFileResponse, r.roomSubtitle)

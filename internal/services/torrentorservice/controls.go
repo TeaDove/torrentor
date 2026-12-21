@@ -13,6 +13,8 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/cockroachdb/errors"
+
+	"github.com/teadove/torrentor/internal/dto"
 )
 
 var (
@@ -27,9 +29,10 @@ type downloadControls struct {
 }
 
 type torrentControl struct {
-	SeedingPaused bool     `json:"seedingPaused,omitempty"`
-	Paused        bool     `json:"paused"`
-	PriorityFiles []string `json:"priorityFiles,omitempty"`
+	Prepare       dto.PrepareOptions `json:"prepare,omitzero"`
+	SeedingPaused bool               `json:"seedingPaused,omitempty"`
+	Paused        bool               `json:"paused"`
+	PriorityFiles []string           `json:"priorityFiles,omitempty"`
 }
 
 func (r *Service) downloadControlsPath() string {
@@ -67,7 +70,8 @@ func (r *Service) saveTorrentControl(ctx context.Context, infoHash metainfo.Hash
 	controls.Torrents = make(map[string]torrentControl, len(r.controls.Torrents)+1)
 	maps.Copy(controls.Torrents, r.controls.Torrents)
 
-	if control.Paused || control.SeedingPaused || len(control.PriorityFiles) > 0 {
+	hasTransferControl := control.Paused || control.SeedingPaused || len(control.PriorityFiles) > 0
+	if hasTransferControl || control.Prepare != (dto.PrepareOptions{}) {
 		controls.Torrents[infoHash.String()] = control
 	} else {
 		delete(controls.Torrents, infoHash.String())
@@ -198,7 +202,9 @@ func (r *Service) updateTorrentControl(
 	downloadChanged := previous.Paused != control.Paused || !slices.Equal(previous.PriorityFiles, control.PriorityFiles)
 	uploadChanged := previous.SeedingPaused != control.SeedingPaused
 
-	if !downloadChanged && !uploadChanged {
+	prepareChanged := previous.Prepare != control.Prepare
+
+	if !downloadChanged && !uploadChanged && !prepareChanged {
 		return nil
 	}
 
@@ -213,6 +219,12 @@ func (r *Service) updateTorrentControl(
 
 	if uploadChanged {
 		download.applyUploadControl(r.controls.SeedingPaused, control)
+	}
+
+	if prepareChanged {
+		for _, file := range download.entity.FlatFiles() {
+			r.reconcilePlaybackLocked(download, file)
+		}
 	}
 
 	return nil
@@ -275,4 +287,12 @@ func (d *activeDownload) setFilePriorities(control torrentControl, prioritizing 
 
 		file.Obj.SetPriority(priority)
 	}
+}
+
+func (r *Service) SetTorrentPrepare(ctx context.Context, infoHash metainfo.Hash, options dto.PrepareOptions) error {
+	err := r.updateTorrentControl(ctx, infoHash, "", func(control *torrentControl) {
+		control.Prepare = options
+	})
+
+	return errors.Wrap(err, "set torrent prepare profiles")
 }

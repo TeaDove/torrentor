@@ -502,6 +502,56 @@ dd {
   position: relative;
 }
 
+.size-metric dd {
+  font-size: 0.9375rem;
+}
+
+.size-free {
+  display: inline-block;
+  color: var(--muted);
+}
+
+.storage-equation {
+  overflow-wrap: anywhere;
+}
+
+.torrent-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.prepare-settings {
+  position: relative;
+}
+
+.prepare-settings summary {
+  list-style: none;
+}
+
+.prepare-settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.prepare-settings fieldset {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  width: min(15rem, 70vw);
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--surface);
+}
+
+.prepare-settings label {
+  display: flex;
+  gap: 0.45rem;
+  margin-block: 0.35rem;
+}
+
 .size-breakdown {
   display: none;
   position: absolute;

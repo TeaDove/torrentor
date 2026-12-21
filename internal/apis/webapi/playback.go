@@ -32,22 +32,6 @@ func (r *Presentation) playbackStatus(c fiber.Ctx) error {
 	return r.sendPlayback(c, file, playback)
 }
 
-func (r *Presentation) startPlayback(c fiber.Ctx) error {
-	file, err := r.findTorrentFile(c)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	playback, err := r.torrentorService.StartPlaybackProfile(
-		c.Context(), file, c.Query("profile"), c.Query("retry") == "true",
-	)
-	if err != nil {
-		return playbackError(err)
-	}
-
-	return r.sendPlayback(c, file, playback)
-}
-
 func (r *Presentation) sendPlayback(c fiber.Ctx, file *dto.FileEntity, playback torrentorservice.Playback) error {
 	response := playbackResponse{Playback: playback}
 

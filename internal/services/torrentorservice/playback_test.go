@@ -11,9 +11,11 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/teadove/torrentor/internal/dto"
 )
 
-func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
+func TestCompletedVideosQueueOnlySelectedPrepareProfiles(t *testing.T) {
 	t.Parallel()
 
 	config := localClientConfig()
@@ -61,17 +63,24 @@ func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
 	require.Len(t, files, 3)
 
 	for _, file := range files {
-		require.Equal(t, string(PlaybackQueued), file.Preparation)
-		require.False(t, file.OriginalReady)
+		require.Empty(t, file.Preparation)
 
 		playback, err := service.Playback(file)
 		require.NoError(t, err)
-		require.Equal(t, PlaybackQueued, playback.State)
+		require.Equal(t, PlaybackIdle, playback.State)
 	}
 
-	playback, err := service.StartPlayback(ctx, files[0], true)
-	require.NoError(t, err)
-	require.Equal(t, PlaybackQueued, playback.State)
+	options := dto.PrepareOptions{Saver: true}
+	require.NoError(t, service.SetTorrentPrepare(ctx, initial.InfoHash, options))
+	require.NoError(t, service.SetTorrentPrepare(ctx, initial.InfoHash, options))
+
+	queued, ok := service.GetTorrentByInfoHash(initial.InfoHash)
+	require.True(t, ok)
+	require.Equal(t, options, queued.Prepare)
+
+	for _, file := range queued.FlatFiles() {
+		require.Equal(t, string(PlaybackQueued), file.Preparation)
+	}
 
 	<-service.playbackSlot
 	<-service.playbackSlot
@@ -82,9 +91,8 @@ func TestCompletedVideosQueuePlaybackAutomatically(t *testing.T) {
 			require.NoError(collect, err)
 			require.Equal(collect, PlaybackReady, playback.State)
 
-			for _, profile := range []string{VideoSaver, VideoReduced} {
-				require.Equal(collect, PlaybackReady, playback.Profiles[profile].State)
-			}
+			require.Equal(collect, PlaybackReady, playback.Profiles[VideoSaver].State)
+			require.Equal(collect, PlaybackIdle, playback.Profiles[VideoReduced].State)
 		}, 30*time.Second, 25*time.Millisecond)
 	}
 }

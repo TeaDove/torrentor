@@ -36,6 +36,8 @@ func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEnti
 	}
 
 	snapshot := snapshotTorrent(download.entity)
+	snapshot.Prepare = r.controls.Torrents[infoHash.String()].Prepare
+
 	if len(download.playback) > 0 {
 		for _, file := range snapshot.FileHashMap {
 			annotatePreparation(download, file)

@@ -72,14 +72,7 @@ func (r *Presentation) roomPlayback(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	var playback torrentorservice.Playback
-	if c.Method() == fiber.MethodPut {
-		playback, err = r.torrentorService.StartPlaybackProfile(
-			c.Context(), file, c.Query("profile"), c.Query("retry") == "true",
-		)
-	} else {
-		playback, err = r.torrentorService.Playback(file)
-	}
+	playback, err := r.torrentorService.Playback(file)
 
 	if err != nil {
 		return playbackError(err)

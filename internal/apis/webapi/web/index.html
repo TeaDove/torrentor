@@ -71,9 +71,12 @@
               <dt>Size</dt>
               <dd>
                 <span id="stat-size"></span>
+                <span id="stat-size-free" class="size-free"></span>
                 <span id="stat-size-breakdown" class="size-breakdown" role="tooltip">
                   <span>Original torrents <strong id="stat-size-original"></strong></span>
                   <span>Prepared media <strong id="stat-size-prepared"></strong></span>
+                  <span>Total <strong id="stat-size-total"></strong></span>
+                  <span id="stat-free-breakdown" hidden>Free on download disk <strong id="stat-free-value"></strong></span>
                 </span>
               </dd>
             </div>
@@ -135,7 +138,21 @@
           </div>
           <div id="torrent-progress"></div>
           <dl id="torrent-info" class="torrent-info"></dl>
-          <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
+          <div class="torrent-summary-actions">
+            <details class="prepare-settings">
+              <summary class="button secondary">Prepare</summary>
+              <fieldset>
+                <legend>Prepare profiles</legend>
+                <label><input type="checkbox" data-prepare-option="original"> Original playback</label>
+                <label><input type="checkbox" data-prepare-option="reduced"> 80% bitrate</label>
+                <label><input type="checkbox" data-prepare-option="saver"> 50% bitrate</label>
+                <label><input type="checkbox" data-prepare-option="mono"> Mono audio</label>
+                <p class="file-info">Selected profiles prepare automatically after each download.
+                  Reduced video and mono use Original playback.</p>
+              </fieldset>
+            </details>
+            <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
+          </div>
         </aside>
       </div>
     </section>

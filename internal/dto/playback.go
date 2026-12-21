@@ -16,10 +16,10 @@ type MediaTrack struct {
 }
 
 type PlaybackMedia struct {
-	PrepareMillis int64        `json:"prepareMillis,omitempty"`
-	Prewarm       bool         `json:"prewarm,omitempty"`
-	Audio         []MediaTrack `json:"audio"`
-	Subtitles     []MediaTrack `json:"subtitles"`
+	PrepareMillis int64 `json:"prepareMillis,omitempty"`
+
+	Audio     []MediaTrack `json:"audio"`
+	Subtitles []MediaTrack `json:"subtitles"`
 }
 
 func (r *FileEntity) PlaybackFormat() string {
@@ -39,4 +39,11 @@ func (r *FileEntity) PlaybackFormat() string {
 	default:
 		return ""
 	}
+}
+
+type PrepareOptions struct {
+	Original bool `json:"original"`
+	Reduced  bool `json:"reduced"`
+	Saver    bool `json:"saver"`
+	Mono     bool `json:"mono"`
 }

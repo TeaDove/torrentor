@@ -96,7 +96,7 @@ func (r *Service) registerResolvedTorrent(
 		return nil, errors.Wrap(err, "save torrent metadata")
 	}
 
-	entity, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC(), true)
+	entity, err = r.startTorrent(torrentObj, time.Unix(metadata.CreationDate, 0).UTC())
 	if err != nil {
 		torrentObj.Drop()
 
@@ -107,7 +107,7 @@ func (r *Service) registerResolvedTorrent(
 }
 
 func (r *Service) startTorrent(
-	torrentObj *torrent.Torrent, createdAt time.Time, prewarm bool,
+	torrentObj *torrent.Torrent, createdAt time.Time,
 ) (*dto.TorrentEntity, error) {
 	entity, err := r.makeTorrentMeta(torrentObj)
 	if err != nil {
@@ -133,7 +133,7 @@ func (r *Service) startTorrent(
 		defer close(done)
 		defer stop()
 
-		r.monitorTorrent(monitorContext, entity, prewarm)
+		r.monitorTorrent(monitorContext, entity)
 	})
 
 	return snapshot, nil
@@ -146,6 +146,7 @@ type ServiceStats struct {
 	TotalSize        string    `json:"totalSize"`
 	OriginalSize     string    `json:"originalSize"`
 	PreparedSize     string    `json:"preparedSize"`
+	FreeSize         string    `json:"freeSize,omitempty"`
 	DownloadsPaused  bool      `json:"downloadsPaused"`
 	UploadsPaused    bool      `json:"uploadsPaused"`
 	DownloadingCount int       `json:"downloadingCount"`
@@ -155,7 +156,7 @@ type ServiceStats struct {
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
-	prepared := r.preparedSize()
+	usage := r.storageUsage()
 
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
@@ -191,8 +192,9 @@ func (r *Service) makeTorrentStats() ServiceStats {
 	}
 
 	stats.OriginalSize = size.String()
-	stats.PreparedSize = prepared.String()
-	stats.TotalSize = (size + prepared).String()
+	stats.PreparedSize = usage.bytes.String()
+	stats.TotalSize = (size + usage.bytes).String()
+	stats.FreeSize = usage.freeSize
 
 	return stats
 }

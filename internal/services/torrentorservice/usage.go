@@ -3,11 +3,14 @@ package torrentorservice
 import (
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 	"github.com/teadove/teasutils/utils/convutils"
+
+	"github.com/teadove/torrentor/internal/dto"
 )
 
 const preparedUsageInterval = time.Minute
@@ -15,32 +18,55 @@ const preparedUsageInterval = time.Minute
 type preparedUsage struct {
 	measuredAt time.Time
 	bytes      convutils.Byte
+	freeSize   string
+	torrents   map[string]convutils.Byte
+	files      map[string]convutils.Byte
 }
 
-func (r *Service) preparedSize() convutils.Byte {
+func (r *Service) storageUsage() preparedUsage {
 	r.preparedUsageMu.Lock()
 	defer r.preparedUsageMu.Unlock()
 
 	if r.unpackDataDir == "" || time.Since(r.preparedUsage.measuredAt) < preparedUsageInterval {
-		return r.preparedUsage.bytes
+		return r.preparedUsage
 	}
 
-	size, err := preparedDirectorySize(r.unpackDataDir)
-	r.preparedUsage.measuredAt = time.Now()
-
+	usage, err := preparedDirectoryUsage(r.unpackDataDir)
 	if err != nil {
 		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("playback.storage.failed")
-	} else {
-		r.preparedUsage.bytes = size
+		usage = r.preparedUsage
 	}
 
-	return r.preparedUsage.bytes
+	usage.measuredAt = time.Now()
+
+	freeSize, err := availableStorage(r.torrentDataDir)
+	if err != nil {
+		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("storage.free.failed")
+	}
+
+	usage.freeSize = freeSize
+	r.preparedUsage = usage
+
+	return usage
 }
 
-func preparedDirectorySize(directory string) (convutils.Byte, error) {
-	var size convutils.Byte
+func (r *Service) AddPreparedSizes(torrents ...*dto.TorrentEntity) {
+	usage := r.storageUsage()
 
-	err := filepath.WalkDir(directory, func(_ string, entry fs.DirEntry, walkErr error) error {
+	for _, torrent := range torrents {
+		hash := torrent.InfoHash.String()
+		torrent.PreparedSize = usage.torrents[hash]
+
+		for _, file := range torrent.FileHashMap {
+			file.PreparedSize = usage.files[hash+"/"+file.PathHash]
+		}
+	}
+}
+
+func preparedDirectoryUsage(directory string) (preparedUsage, error) {
+	usage := preparedUsage{torrents: make(map[string]convutils.Byte), files: make(map[string]convutils.Byte)}
+
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) {
 				return nil
@@ -62,12 +88,33 @@ func preparedDirectorySize(directory string) (convutils.Byte, error) {
 			return errors.Wrap(err, "read prepared file size")
 		}
 
-		size += convutils.Byte(info.Size())
+		relative, err := filepath.Rel(directory, path)
+		if err != nil {
+			return errors.Wrap(err, "resolve prepared file")
+		}
+
+		usage.add(filepath.ToSlash(relative), convutils.Byte(info.Size()))
 
 		return nil
 	})
 
-	return size, errors.Wrap(err, "measure prepared media")
+	return usage, errors.Wrap(err, "measure prepared media")
+}
+
+func (r *preparedUsage) add(path string, size convutils.Byte) {
+	r.bytes += size
+
+	hash, remainder, ok := strings.Cut(path, "/")
+	if !ok {
+		return
+	}
+
+	r.torrents[hash] += size
+
+	file, _, ok := strings.Cut(remainder, "/")
+	if ok {
+		r.files[hash+"/"+file] += size
+	}
 }
 
 func (r *Service) invalidatePreparedSize() {

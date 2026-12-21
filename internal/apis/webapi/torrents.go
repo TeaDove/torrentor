@@ -44,6 +44,7 @@ func (r *Presentation) download(c fiber.Ctx) error {
 
 func (r *Presentation) listTorrents(c fiber.Ctx) error {
 	torrents := r.torrentorService.ListOpenTorrents()
+	r.torrentorService.AddPreparedSizes(torrents...)
 
 	return c.JSON(torrents)
 }
@@ -65,6 +66,8 @@ func (r *Presentation) getTorrent(c fiber.Ctx) error {
 	if err != nil {
 		return authenticationFailure(c, err)
 	}
+
+	r.torrentorService.AddPreparedSizes(torrent)
 
 	return c.JSON(struct {
 		*dto.TorrentEntity

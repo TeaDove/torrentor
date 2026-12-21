@@ -337,30 +337,42 @@ function showPreparation() {
   prepareTimes.textContent = details.join(" / ");
 }
 
-async function loadPreparation(profile, method, retryProfile = false) {
-  const params = new URLSearchParams();
-  if (profile) params.set("profile", profile);
-  if (retryProfile) params.set("retry", "true");
-  const response = await request(source + (params.size ? "?" + params : ""), { method });
+function renderProfileOptions() {
+  const labels = { idle: "Enable in Prepare", queued: "Queued", preparing: "Preparing", failed: "Failed" };
+  for (const option of [...qualitySelect.options, ...soundSelect.options]) {
+    if (!option.value) continue;
+    const state = playback?.profiles?.[option.value]?.state ?? "idle";
+    const name = option.value === "mono" ? "Mono" : option.value + "% bitrate";
+    option.textContent = labels[state] ? name + " · " + labels[state] : name;
+    option.disabled = state === "idle" || state === "failed";
+  }
+}
+
+async function loadPreparation() {
+  const response = await request(source);
   playback = await response.json();
   showPreparation();
+  renderProfileOptions();
   return playback;
 }
 
-async function waitForPreparation(profile, method, retryProfile, isCurrent) {
-  await loadPreparation(profile, method, retryProfile);
+async function waitForPreparation(profile, isCurrent) {
+  await loadPreparation();
 
   while (isCurrent()) {
     const progress = profile ? playback.profiles?.[profile] : playback;
     if (progress?.state === "ready") return true;
-    if (progress?.state !== "queued" && progress?.state !== "preparing") {
-      throw new Error("Could not prepare this playback quality.");
+    if (progress?.state === "idle") {
+      throw new Error("Enable this profile in the torrent’s Prepare settings.");
+    }
+    if (playback.state === "failed" || (progress?.state !== "queued" && progress?.state !== "preparing")) {
+      throw new Error("Preparation failed. Check the torrent’s Prepare settings.");
     }
     const label = profile === "mono" ? "mono audio" : profile ? profile + "% bitrate" : "video and tracks";
     const elapsed = progress.elapsedMillis ? " · " + formatPrepareTime(progress.elapsedMillis) : "";
     status((progress.state === "queued" ? "Waiting to prepare " : "Preparing ") + label + "…" + elapsed);
     await new Promise((resolve) => setTimeout(resolve, 1800));
-    if (isCurrent()) await loadPreparation("", "GET");
+    if (isCurrent()) await loadPreparation();
   }
 
   return false;
@@ -400,13 +412,13 @@ async function attachQuality(quality, onError = playbackError) {
   }
 }
 
-async function prepare(forceRetry = false) {
+async function prepare() {
   retry.hidden = true;
   controls.hidePopover?.();
   settingsButton.hidden = true;
 
   try {
-    await waitForPreparation("", guest ? "GET" : "PUT", forceRetry, () => true);
+    await waitForPreparation("", () => true);
     await watchHistory;
     showPlayer(playback.media, playback.preferences);
     await attachQuality(activeQuality);
@@ -492,11 +504,11 @@ async function selectQuality() {
     }
 
     if (quality.video || quality.audio) {
-      if (playback?.state !== "ready" && !await waitForPreparation("", "PUT", true, isCurrent)) return;
+      if (playback?.state !== "ready" && !await waitForPreparation("", isCurrent)) return;
       if (quality.audio && !playback.media.audio.length) throw new Error("This video has no audio track.");
       for (const profile of [quality.video, quality.audio].filter(Boolean)) {
         if (playback.profiles?.[profile]?.state !== "ready" &&
-            !await waitForPreparation(profile, "PUT", true, isCurrent)) return;
+            !await waitForPreparation(profile, isCurrent)) return;
       }
     }
 
@@ -534,7 +546,7 @@ function repositionPlaybackSettings() {
 controls.addEventListener("beforetoggle", (event) => {
   if (event.newState === "open") {
     positionPlaybackSettings();
-    if (playback && !video.dataset.switchingMedia) void loadPreparation("", "GET").catch(() => {});
+    if (!video.dataset.switchingMedia) void loadPreparation().catch(() => {});
   } else {
     controls.querySelectorAll("details[open]").forEach((section) => { section.open = false; });
   }
@@ -563,12 +575,14 @@ retry.addEventListener("click", () => {
     retry.hidden = true;
     status("");
   } else {
-    void prepare(true);
+    void prepare();
   }
 });
 video.addEventListener("error", () => {
   if (!video.dataset.switchingMedia) playbackError("Could not load the video.");
 });
+
+renderProfileOptions();
 
 if (directMedia) {
   settingsButton.hidden = false;
