@@ -21,6 +21,7 @@ type activeDownload struct {
 
 	playback      map[string]*playbackJob
 	playbackPlans map[string]map[string]PlaybackState
+	playbackRates map[string]float64
 	archives      int
 	removing      bool
 	prioritizing  bool

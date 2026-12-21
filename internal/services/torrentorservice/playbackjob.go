@@ -219,7 +219,7 @@ func (r *Service) runPlaybackJob(
 		delete(download.playback, playbackKey(file, variant))
 
 		if err == nil && file.Meta.Duration > 0 && !job.startedAt.IsZero() {
-			r.recordPlaybackRate(variant, time.Since(job.startedAt).Seconds()/file.Meta.Duration)
+			download.recordPlaybackRate(variant, time.Since(job.startedAt).Seconds()/file.Meta.Duration)
 		}
 	}
 
@@ -274,9 +274,7 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 		r.hashToTorrentMu.Lock()
 		defer r.hashToTorrentMu.Unlock()
 
-		if progress.Processed >= job.progress.Processed {
-			job.progress = progress
-		}
+		job.observe(progress, time.Now())
 	}
 
 	err = r.encodePlayback(ctx, file, variant, partial, startedAt, report)

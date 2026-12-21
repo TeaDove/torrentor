@@ -16,14 +16,13 @@ func TestPrepareSummaryIncludesQueuedProfilesAndSerialWork(t *testing.T) {
 	const duration = 100
 	first := &dto.FileEntity{PathHash: "first", Meta: dto.Metadata{Duration: duration}}
 	second := &dto.FileEntity{PathHash: "second", Meta: dto.Metadata{Duration: duration}}
-	download := &activeDownload{playback: map[string]*playbackJob{
-		playbackKey(first, VideoSaver): {
-			startedAt: time.Now(),
-			progress:  ffmpegservice.EncodeProgress{Processed: 40, Total: duration, Speed: 2},
-		},
-	}}
+	now := time.Now()
+	job := &playbackJob{startedAt: now.Add(-20 * time.Second)}
+	job.observe(ffmpegservice.EncodeProgress{Processed: 28, Total: duration}, now.Add(-6*time.Second))
+	job.observe(ffmpegservice.EncodeProgress{Processed: 40, Total: duration}, now)
 
-	var summary prepareSummary
+	download := &activeDownload{playback: map[string]*playbackJob{playbackKey(first, VideoSaver): job}}
+	summary := prepareSummary{now: now}
 
 	summary.addFile(download, first, map[string]PlaybackState{
 		"": PlaybackReady, VideoSaver: PlaybackQueued, VideoReduced: PlaybackQueued,
@@ -47,13 +46,30 @@ func TestTorrentPrepareETAIncludesJobsUsingSharedSlots(t *testing.T) {
 	t.Parallel()
 
 	work := []prepareChain{
-		{duration: 50, running: true},
-		{duration: 120, running: true},
-		{duration: 30, scoped: true},
+		{steps: []float64{50}, running: true},
+		{steps: []float64{120}, running: true},
+		{steps: []float64{30}, scoped: true},
 	}
 
 	require.InDelta(t, 80, estimatePrepareTime(work), 0.01)
 
 	work[0].unknown = true
 	require.Zero(t, estimatePrepareTime(work))
+}
+
+func TestPrepareETAQueuesLaterProfilesBehindWaitingFiles(t *testing.T) {
+	t.Parallel()
+
+	work := []prepareChain{
+		{steps: []float64{10, 90}, running: true},
+		{steps: []float64{10, 90}, running: true},
+		{steps: []float64{20}, scoped: true},
+	}
+
+	require.InDelta(t, 30, estimatePrepareTime(work), 0.01)
+
+	work[0].scoped = true
+	work[2].scoped = false
+
+	require.InDelta(t, 100, estimatePrepareTime(work), 0.01)
 }

@@ -2,75 +2,36 @@ package torrentorservice
 
 import (
 	"cmp"
-	"maps"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/teadove/torrentor/internal/dto"
-	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 )
 
 type prepareSummary struct {
 	dto.PrepareStats
 
+	now      time.Time
 	progress float64
 	work     []prepareChain
 }
 
 type prepareChain struct {
 	queuedAt time.Time
-	duration float64
+	steps    []float64
 	running  bool
 	scoped   bool
 	unknown  bool
 }
 
-func playbackRemaining(progress ffmpegservice.EncodeProgress) float64 {
-	if progress.Speed <= 0 || progress.Processed <= 0 || progress.Processed >= progress.Total {
-		return 0
-	}
-
-	return (progress.Total - progress.Processed) / progress.Speed
-}
-
-func (r *Service) recordPlaybackRate(variant string, rate float64) {
-	if r.playbackRates == nil {
-		r.playbackRates = make(map[string]float64)
-	}
-
-	if prior := r.playbackRates[variant]; prior > 0 {
-		rate = (prior + rate) / 2
-	}
-
-	r.playbackRates[variant] = rate
-}
-
-func (r *Service) currentPlaybackRatesLocked() map[string]float64 {
-	rates := make(map[string]float64)
-	maps.Copy(rates, r.playbackRates)
-
-	for _, download := range r.hashToTorrent {
-		for key, job := range download.playback {
-			pathHash, variant, _ := strings.Cut(key, "/")
-			file := download.entity.FileHashMap[pathHash]
-			remaining := playbackRemaining(job.progress)
-
-			if !download.removing && !job.failed && file != nil && file.Meta.Duration > 0 && remaining > 0 {
-				rate := (time.Since(job.startedAt).Seconds() + remaining) / file.Meta.Duration
-				rates[variant] = max(rates[variant], rate)
-			}
-		}
-	}
-
-	return rates
+type prepareSlot struct {
+	chain  prepareChain
+	finish float64
 }
 
 func (r *Service) prepareStatsLocked(target *activeDownload) dto.PrepareStats {
-	rates := r.currentPlaybackRatesLocked()
-
-	var summary prepareSummary
+	summary := prepareSummary{now: time.Now()}
 
 	for _, download := range r.hashToTorrent {
 		if download.removing {
@@ -78,6 +39,8 @@ func (r *Service) prepareStatsLocked(target *activeDownload) dto.PrepareStats {
 		}
 
 		inScope := target == nil || target == download
+		rates := download.estimatedPlaybackRates(summary.now)
+
 		for pathHash, plan := range download.playbackPlans {
 			summary.addFile(download, download.entity.FileHashMap[pathHash], plan, rates, inScope)
 		}
@@ -95,10 +58,12 @@ func (r *prepareSummary) addFile(
 	progress := 0.0
 	chain := prepareChain{scoped: inScope}
 
-	for variant, state := range plan {
+	for _, variant := range playbackProfiles() {
+		state := plan[variant]
 		job := download.playback[playbackKey(file, variant)]
 
 		switch {
+		case state == "":
 		case state == PlaybackReady:
 			stats.Ready++
 			progress++
@@ -114,7 +79,7 @@ func (r *prepareSummary) addFile(
 				progress += min(0.99, job.progress.Processed/job.progress.Total)
 			}
 
-			chain.addJob(job, playbackRemaining(job.progress))
+			chain.addJob(job, job.remaining(r.now))
 		default:
 			stats.Queued++
 
@@ -137,12 +102,12 @@ func (r *prepareSummary) addFile(
 }
 
 func (r *prepareChain) addJob(job *playbackJob, duration float64) {
-	r.duration += duration
-	r.unknown = r.unknown || duration <= 0
-
-	if job != nil && (r.queuedAt.IsZero() || job.queuedAt.Before(r.queuedAt)) {
+	if len(r.steps) == 0 && job != nil {
 		r.queuedAt = job.queuedAt
 	}
+
+	r.steps = append(r.steps, duration)
+	r.unknown = r.unknown || duration <= 0
 }
 
 func (r *prepareSummary) result() dto.PrepareStats {
@@ -179,8 +144,8 @@ func estimatePrepareTime(work []prepareChain) float64 {
 			return 0
 		}
 
-		waiting = waiting || !chain.running
-		active = max(active, chain.duration)
+		waiting = waiting || !chain.running || len(chain.steps) > 1
+		active = max(active, chain.steps[0])
 	}
 
 	if !waiting {
@@ -195,36 +160,88 @@ func estimatePrepareTime(work []prepareChain) float64 {
 }
 
 func predictQueueEnd(work []prepareChain) float64 {
-	slices.SortFunc(work, func(first, second prepareChain) int {
-		if first.running != second.running {
-			if first.running {
-				return -1
-			}
+	var slots [playbackParallelism]prepareSlot
 
-			return 1
+	queue := make([]prepareChain, 0, len(work))
+
+	for _, chain := range work {
+		if !chain.running {
+			queue = append(queue, chain)
+
+			continue
 		}
 
+		slot := slices.IndexFunc(slots[:], prepareSlot.free)
+		if slot < 0 {
+			return 0
+		}
+
+		slots[slot] = prepareSlot{chain: chain, finish: chain.steps[0]}
+	}
+
+	slices.SortFunc(queue, func(first, second prepareChain) int {
 		order := first.queuedAt.Compare(second.queuedAt)
 		if order != 0 {
 			return order
 		}
 
-		return cmp.Compare(second.duration, first.duration)
+		return cmp.Compare(second.steps[0], first.steps[0])
 	})
 
+	return simulatePrepareQueue(slots, queue)
+}
+
+func (r prepareSlot) free() bool {
+	return len(r.chain.steps) == 0
+}
+
+func simulatePrepareQueue(slots [playbackParallelism]prepareSlot, queue []prepareChain) float64 {
 	var (
-		slots [playbackParallelism]float64
-		end   float64
+		now float64
+		end float64
 	)
 
-	for _, chain := range work {
-		slot := slices.Index(slots[:], slices.Min(slots[:]))
-		slots[slot] += chain.duration
+	for {
+		for index := range slots {
+			if slots[index].free() && len(queue) > 0 {
+				chain := queue[0]
+				queue = queue[1:]
+				slots[index] = prepareSlot{chain: chain, finish: now + chain.steps[0]}
+			}
+		}
 
-		if chain.scoped {
-			end = max(end, slots[slot])
+		index := nextPrepareFinish(slots)
+		if index < 0 {
+			return end
+		}
+
+		slot := slots[index]
+		slots[index] = prepareSlot{}
+		now = slot.finish
+
+		if slot.chain.scoped {
+			end = now
+		}
+
+		next := slot.chain
+		next.steps = next.steps[1:]
+
+		if len(next.steps) > 0 {
+			queue = append(queue, next)
+		}
+	}
+}
+
+func nextPrepareFinish(slots [playbackParallelism]prepareSlot) int {
+	index := -1
+	finish := math.Inf(1)
+
+	for candidate, slot := range slots {
+		if !slot.free() && slot.finish < finish {
+			index = candidate
+			finish = slot.finish
 		}
 	}
 
-	return end
+	return index
 }

@@ -10,6 +10,7 @@ import (
 )
 
 type EncodeProgress struct {
+	Stage     int
 	Processed float64
 	Total     float64
 	Speed     float64
@@ -26,6 +27,7 @@ func stageProgress(
 
 	return func(processed, speed float64) {
 		report(EncodeProgress{
+			Stage:     stage,
 			Processed: duration*float64(stage) + min(processed, duration),
 			Total:     duration * float64(stages),
 			Speed:     speed,

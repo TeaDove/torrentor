@@ -44,6 +44,7 @@ type playbackJob struct {
 	queuedAt  time.Time
 	startedAt time.Time
 	progress  ffmpegservice.EncodeProgress
+	timing    playbackTiming
 	failed    bool
 }
 
@@ -147,7 +148,7 @@ func jobProgress(job *playbackJob) PrepareProgress {
 		if job.progress.Total > 0 {
 			progress.Percent = new(min(99, int(100*job.progress.Processed/job.progress.Total)))
 
-			remaining := playbackRemaining(job.progress)
+			remaining := job.remaining(time.Now())
 			if remaining > 0 {
 				progress.ETASeconds = new(max(1, int64(math.Ceil(remaining))))
 			}

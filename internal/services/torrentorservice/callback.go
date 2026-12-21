@@ -102,6 +102,7 @@ func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
 
 	if download != nil {
 		r.reconcilePlaybackLocked(download, file)
+		download.seedPlaybackRates(ctx, file)
 	}
 
 	r.hashToTorrentMu.Unlock()
