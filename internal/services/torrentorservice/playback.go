@@ -3,6 +3,7 @@ package torrentorservice
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/cockroachdb/errors"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 )
 
 const (
@@ -25,6 +27,7 @@ const (
 	PlaybackIdle      PlaybackState = "idle"
 	PlaybackQueued    PlaybackState = "queued"
 	PlaybackPreparing PlaybackState = "preparing"
+	PlaybackBlocked   PlaybackState = "blocked"
 	PlaybackReady     PlaybackState = "ready"
 	PlaybackFailed    PlaybackState = "failed"
 )
@@ -38,13 +41,17 @@ const (
 type playbackJob struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
+	queuedAt  time.Time
 	startedAt time.Time
+	progress  ffmpegservice.EncodeProgress
 	failed    bool
 }
 
 type PrepareProgress struct {
-	State   PlaybackState `json:"state"`
-	Elapsed int64         `json:"elapsedMillis,omitempty"`
+	State      PlaybackState `json:"state"`
+	Percent    *int          `json:"percent,omitempty"`
+	ETASeconds *int64        `json:"etaSeconds,omitempty"`
+	Elapsed    int64         `json:"elapsedMillis,omitempty"`
 }
 
 type Playback struct {
@@ -112,13 +119,13 @@ func (r *Service) playbackStatuses(file *dto.FileEntity) (map[string]PrepareProg
 		return nil, ErrDownloadNotFound
 	}
 
-	options := r.controls.Torrents[file.Torrent.InfoHash.String()].Prepare
+	plan := download.playbackPlans[file.PathHash]
 	statuses := make(map[string]PrepareProgress, 4)
 
 	for _, variant := range playbackProfiles() {
 		progress := jobProgress(download.playback[playbackKey(file, variant)])
-		if wantsPlayback(options, variant) && progress.State == PlaybackIdle {
-			progress.State = PlaybackQueued
+		if progress.State == PlaybackIdle && plan[variant] != "" {
+			progress.State = plan[variant]
 		}
 
 		statuses[variant] = progress
@@ -136,7 +143,17 @@ func jobProgress(job *playbackJob) PrepareProgress {
 	case job.startedAt.IsZero():
 		return PrepareProgress{State: PlaybackQueued}
 	default:
-		return PrepareProgress{State: PlaybackPreparing, Elapsed: time.Since(job.startedAt).Milliseconds()}
+		progress := PrepareProgress{State: PlaybackPreparing, Elapsed: time.Since(job.startedAt).Milliseconds()}
+		if job.progress.Total > 0 {
+			progress.Percent = new(min(99, int(100*job.progress.Processed/job.progress.Total)))
+
+			remaining := playbackRemaining(job.progress)
+			if remaining > 0 {
+				progress.ETASeconds = new(max(1, int64(math.Ceil(remaining))))
+			}
+		}
+
+		return progress
 	}
 }
 

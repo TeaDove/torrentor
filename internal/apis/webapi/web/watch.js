@@ -1,3 +1,4 @@
+import { prepareEstimate } from "./prepare.js";
 import { appURL, goToLogin } from "./paths.js";
 import { setupWatchTogether } from "./watchroom.js";
 import { trackWatchProgress } from "./watchhistory.js";
@@ -330,21 +331,23 @@ function showPreparation() {
     if (!progress || progress.state === "idle") return [];
     if (progress.state === "ready" && !progress.elapsedMillis) return [];
     const state = progress.state === "ready" ? "prepared" : progress.state;
-    const time = progress.elapsedMillis ? " · " + formatPrepareTime(progress.elapsedMillis) : "";
-    return [label + " " + state + time];
+    const estimate = prepareEstimate(progress.percent, progress.etaSeconds);
+    const time = estimate || (progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "");
+    const suffix = time ? " · " + time : "";
+    return [label + " " + state + suffix];
   });
   prepareTimes.hidden = !details.length;
   prepareTimes.textContent = details.join(" / ");
 }
 
 function renderProfileOptions() {
-  const labels = { idle: "Enable in Prepare", queued: "Queued", preparing: "Preparing", failed: "Failed" };
+  const labels = { idle: "Enable in Prepare", queued: "Queued", preparing: "Preparing", failed: "Failed", blocked: "Blocked" };
   for (const option of [...qualitySelect.options, ...soundSelect.options]) {
     if (!option.value) continue;
     const state = playback?.profiles?.[option.value]?.state ?? "idle";
     const name = option.value === "mono" ? "Mono" : option.value + "% bitrate";
     option.textContent = labels[state] ? name + " · " + labels[state] : name;
-    option.disabled = state === "idle" || state === "failed";
+    option.disabled = state === "idle" || state === "failed" || state === "blocked";
   }
 }
 
@@ -369,8 +372,10 @@ async function waitForPreparation(profile, isCurrent) {
       throw new Error("Preparation failed. Check the torrent’s Prepare settings.");
     }
     const label = profile === "mono" ? "mono audio" : profile ? profile + "% bitrate" : "video and tracks";
-    const elapsed = progress.elapsedMillis ? " · " + formatPrepareTime(progress.elapsedMillis) : "";
-    status((progress.state === "queued" ? "Waiting to prepare " : "Preparing ") + label + "…" + elapsed);
+    const estimate = prepareEstimate(progress.percent, progress.etaSeconds);
+    const details = estimate || (progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "");
+    status((progress.state === "queued" ? "Waiting to prepare " : "Preparing ") + label + "…" +
+      (details ? " · " + details : ""));
     await new Promise((resolve) => setTimeout(resolve, 1800));
     if (isCurrent()) await loadPreparation();
   }

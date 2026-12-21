@@ -13,26 +13,26 @@ import (
 	"github.com/teadove/teasutils/utils/convutils"
 )
 
-func availableStorage(path string) (string, error) {
+func availableStorage(path string) (convutils.Byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
 	content, err := exec.CommandContext(ctx, "df", "-Pk", path).Output()
 	if err != nil {
-		return "", errors.Wrap(err, "read download filesystem space")
+		return 0, errors.Wrap(err, "read download filesystem space")
 	}
 
 	_, row, ok := strings.Cut(string(content), "\n")
 	fields := strings.Fields(row)
 
 	if !ok || len(fields) < 6 {
-		return "", errors.New("invalid download filesystem report")
+		return 0, errors.New("invalid download filesystem report")
 	}
 
 	available, err := strconv.ParseUint(fields[3], 10, 64)
 	if err != nil {
-		return "", errors.Wrap(err, "parse available filesystem blocks")
+		return 0, errors.Wrap(err, "parse available filesystem blocks")
 	}
 
-	return (convutils.Byte(available) * 1024).String(), nil
+	return convutils.Byte(available) * 1024, nil
 }

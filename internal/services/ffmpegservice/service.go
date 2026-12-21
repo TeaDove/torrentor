@@ -23,13 +23,28 @@ func runWithErr(ctx context.Context, stream *ffmpeg.Stream) error {
 }
 
 func runFFmpeg(ctx context.Context, directory string, stream *ffmpeg.Stream) error {
+	return runFFmpegProgress(ctx, directory, stream, nil)
+}
+
+func runFFmpegProgress(
+	ctx context.Context, directory string, stream *ffmpeg.Stream, report func(float64, float64),
+) error {
 	var ffmpegErrBuf bytes.Buffer
 
 	t0 := time.Now()
+
 	args := stream.OverWriteOutput().GetArgs()
+	if report != nil {
+		args = append([]string{"-progress", "pipe:1", "-stats_period", "1"}, args...)
+	}
+
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Dir = directory
 	command.Stderr = &ffmpegErrBuf
+
+	if report != nil {
+		command.Stdout = &progressOutput{ctx: ctx, report: report}
+	}
 
 	err := command.Run()
 

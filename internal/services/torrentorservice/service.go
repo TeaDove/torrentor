@@ -31,6 +31,7 @@ type Service struct {
 	pendingOps      sync.WaitGroup
 	monitors        sync.WaitGroup
 	playbackSlot    chan struct{}
+	playbackRates   map[string]float64
 	preparedUsageMu sync.Mutex
 	preparedUsage   preparedUsage
 

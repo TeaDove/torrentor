@@ -25,7 +25,9 @@ const (
 	playbackPixelFormat = "yuv420p"
 )
 
-func (r *Service) PreparePlayback(ctx context.Context, source, directory, format string) (dto.PlaybackMedia, error) {
+func (r *Service) PreparePlayback(
+	ctx context.Context, source, directory, format string, report ProgressReporter,
+) (dto.PlaybackMedia, error) {
 	metadata, err := r.ExportMetadata(ctx, source)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "probe playback source")
@@ -36,7 +38,9 @@ func (r *Service) PreparePlayback(ctx context.Context, source, directory, format
 		return dto.PlaybackMedia{}, errors.New("video stream not found")
 	}
 
-	err = r.segmentPlayback(ctx, source, directory, format, *video, audio)
+	reportProgress := stageProgress(report, metadata.Duration, 0, 1)
+
+	err = r.segmentPlayback(ctx, source, directory, format, *video, audio, reportProgress)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "segment playback streams")
 	}
@@ -87,7 +91,7 @@ func (*Service) segmentPlayback(
 	ctx context.Context,
 	source, directory, format string,
 	video dto.Stream,
-	audio []dto.Stream,
+	audio []dto.Stream, report func(float64, float64),
 ) error {
 	mapping := []string{inputStreamID(video)}
 	variants := make([]string, 0, len(audio)+1)
@@ -124,7 +128,7 @@ func (*Service) segmentPlayback(
 	stream := playbackInput(source, format).Output("%v.m3u8", options).
 		GlobalArgs("-nostdin", "-v", "error", "-filter_threads", "2")
 
-	return runFFmpeg(ctx, directory, stream)
+	return runFFmpegProgress(ctx, directory, stream, report)
 }
 
 func (r *Service) exportPlaybackSubtitles(

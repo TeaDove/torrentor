@@ -1,4 +1,5 @@
 import { appURL, currentRoute, goToLogin } from "./paths.js";
+import { prepareEstimate } from "./prepare.js";
 
 const byId = (id) => document.getElementById(id);
 
@@ -28,12 +29,99 @@ function totalSize(entry) {
   return entry.size + (entry.preparedSize ?? 0);
 }
 
-function sizeEquation(entry) {
-  const size = node("span", bytes(entry.size) + " + " + bytes(entry.preparedSize) + " = " +
-    bytes(totalSize(entry)), "storage-equation");
-  size.title = "Original + Prepared = Total";
-  return size;
+function storageSize(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const unit = Math.min(units.length - 1, Math.floor(Math.log10(Math.max(1, value)) / 3));
+  const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value / 1000 ** unit);
+  return amount + " " + units[unit];
 }
+
+const sizeBreakdown = byId("size-breakdown");
+let sizeAnchor;
+
+function hideSizeBreakdown() {
+  sizeAnchor?.removeAttribute("aria-describedby");
+  sizeAnchor = undefined;
+  sizeBreakdown.hidden = true;
+}
+
+function showSizeBreakdown(anchor) {
+  if (sizeAnchor !== anchor) hideSizeBreakdown();
+
+  sizeAnchor = anchor;
+  const { storageOriginal, storagePrepared, storageAvailable } = anchor.dataset;
+  const entries = [
+    ["Original", Number(storageOriginal)],
+    ["Prepared", Number(storagePrepared)],
+    ["Total", Number(storageOriginal) + Number(storagePrepared)],
+  ];
+  if (storageAvailable !== undefined) entries.push(["Available space", Number(storageAvailable)]);
+
+  sizeBreakdown.replaceChildren(...entries.map(([label, amount]) => {
+    const row = node("div");
+    row.append(node("span", label), node("strong", storageSize(amount)));
+    return row;
+  }));
+
+  sizeBreakdown.hidden = false;
+  anchor.setAttribute("aria-describedby", sizeBreakdown.id);
+
+  const rect = anchor.getBoundingClientRect();
+  const width = sizeBreakdown.offsetWidth;
+  const height = sizeBreakdown.offsetHeight;
+  const below = rect.bottom + 5;
+  sizeBreakdown.style.left = Math.max(6, Math.min(rect.left, document.documentElement.clientWidth - width - 6)) + "px";
+  sizeBreakdown.style.top = (below + height <= innerHeight ? below : Math.max(6, rect.top - height - 5)) + "px";
+}
+
+function describeSize(anchor, original, prepared, available) {
+  anchor.dataset.storageOriginal = original;
+  anchor.dataset.storagePrepared = prepared;
+  if (Number.isFinite(available)) anchor.dataset.storageAvailable = available;
+  else delete anchor.dataset.storageAvailable;
+
+  anchor.onpointerenter = () => showSizeBreakdown(anchor);
+  anchor.onpointerleave = () => {
+    if (sizeAnchor === anchor && document.activeElement !== anchor) hideSizeBreakdown();
+  };
+  anchor.onfocus = () => showSizeBreakdown(anchor);
+  anchor.onblur = () => {
+    if (sizeAnchor === anchor && !anchor.matches(":hover")) hideSizeBreakdown();
+  };
+  anchor.onkeydown = (event) => {
+    if (event.key === "Escape" && sizeAnchor === anchor) hideSizeBreakdown();
+  };
+
+  if (sizeAnchor === anchor) showSizeBreakdown(anchor);
+}
+
+function sizeValue(entry) {
+  const value = node("span", storageSize(totalSize(entry)), "storage-value");
+  value.tabIndex = 0;
+  describeSize(value, entry.size, entry.preparedSize ?? 0);
+  return value;
+}
+
+function renderPrepareStats(target, prepare) {
+  const running = prepare?.running ?? 0;
+  const remaining = running + (prepare?.queued ?? 0);
+  const estimate = prepareEstimate(prepare?.percent, prepare?.etaSeconds);
+  const errors = [];
+  if (prepare?.failed) errors.push(prepare.failed + " failed");
+  if (prepare?.blocked) errors.push(prepare.blocked + " blocked");
+
+  target.replaceChildren(node("span", running + " running · " + remaining + " left"));
+  if (estimate || remaining) {
+    const pending = remaining && !Number.isFinite(prepare?.etaSeconds) ? "Estimating ETA" : "";
+    target.append(node("span", [estimate, pending].filter(Boolean).join(" · ")));
+  }
+  if (errors.length) target.append(node("span", errors.join(" · ")));
+}
+
+window.addEventListener("scroll", hideSizeBreakdown, true);
+window.addEventListener("resize", hideSizeBreakdown);
 
 function date(value, includeTime = true) {
   const timestamp = new Date(value);
@@ -204,7 +292,7 @@ function torrentRow(torrent) {
 
   const row = node("tr");
   const size = node("td");
-  size.append(sizeEquation(torrent));
+  size.append(sizeValue(torrent));
   row.append(name, state, size, transfer, dateCell);
   return row;
 }
@@ -225,6 +313,7 @@ function startList() {
   }, "name", 1, render);
 
   function render() {
+    if (sizeAnchor && byId("torrents").contains(sizeAnchor)) hideSizeBreakdown();
     if (!torrents) return;
 
     const term = search.value.trim().toLowerCase();
@@ -260,14 +349,10 @@ function showStats(serviceStats) {
   const formatter = new Intl.NumberFormat();
   byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
   byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
-  byId("stat-size").textContent = serviceStats.originalSize + " + " + serviceStats.preparedSize +
-    " = " + serviceStats.totalSize;
-  byId("stat-size-free").textContent = serviceStats.freeSize ? "/ " + serviceStats.freeSize + " free" : "";
-  byId("stat-size-total").textContent = serviceStats.totalSize;
-  byId("stat-free-breakdown").hidden = !serviceStats.freeSize;
-  byId("stat-free-value").textContent = serviceStats.freeSize || "";
-  byId("stat-size-original").textContent = serviceStats.originalSize;
-  byId("stat-size-prepared").textContent = serviceStats.preparedSize;
+  const storage = serviceStats.storage;
+  byId("stat-size").textContent = storageSize(storage.original + storage.prepared);
+  describeSize(byId("stat-storage"), storage.original, storage.prepared, storage.available);
+  renderPrepareStats(byId("stat-prepare"), serviceStats.preparation);
   byId("stat-downloading").textContent = formatter.format(serviceStats.downloadingCount);
   byId("stat-seeding").textContent = formatter.format(serviceStats.seedingCount);
   byId("stat-download-speed").textContent = bytes(serviceStats.downloadRate) + "/s";
@@ -394,6 +479,7 @@ function addFact(facts, label, value, className) {
 }
 
 function renderFacts(torrent) {
+  if (sizeAnchor && byId("detail-content").contains(sizeAnchor)) hideSizeBreakdown();
   const facts = byId("torrent-info");
   const badge = byId("torrent-summary-status");
   badge.textContent = torrentStatus(torrent);
@@ -404,7 +490,10 @@ function renderFacts(torrent) {
   appendProgress(progress, torrent.progress, "Torrent download progress", torrent.completed);
 
   facts.replaceChildren();
-  addFact(facts, "Size", sizeEquation(torrent));
+  addFact(facts, "Size", sizeValue(torrent));
+  const preparation = node("div", undefined, "prepare-stats");
+  renderPrepareStats(preparation, torrent.preparation);
+  addFact(facts, "Preparing", preparation);
   addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Added", date(torrent.createdAt));
   addFact(facts, "Info hash", torrent.infoHash, "info-hash");
@@ -466,13 +555,14 @@ function fileRow(file, torrent, setPriority) {
     };
     const label = labels[file.preparation];
     if (label) {
-      progress.append(node("div", label, "file-info"));
+      const estimate = prepareEstimate(file.preparePercent, file.prepareETASeconds);
+      progress.append(node("div", estimate ? label + " · " + estimate : label, "file-info"));
     }
   }
   appendProgress(progress, file.progress, file.name + " download progress", file.completed);
 
   const size = node("td");
-  size.append(video || file.preparedSize ? sizeEquation(file) : bytes(file.size));
+  size.append(sizeValue(file));
   const actionsCell = node("td");
   row.append(name, size, viewing, progress, actionsCell);
 

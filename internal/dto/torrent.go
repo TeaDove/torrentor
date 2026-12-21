@@ -20,6 +20,7 @@ type TorrentEntity struct {
 
 	Size         convutils.Byte `json:"size"`
 	PreparedSize convutils.Byte `json:"preparedSize"`
+	Preparation  PrepareStats   `json:"preparation"`
 	Prepare      PrepareOptions `json:"prepare"`
 
 	InfoHash       metainfo.Hash    `json:"infoHash"`

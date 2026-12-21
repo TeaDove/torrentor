@@ -67,19 +67,8 @@
           <dl id="stats" class="metrics" hidden>
             <div><dt>Torrents</dt><dd id="stat-torrents"></dd></div>
             <div><dt>Files</dt><dd id="stat-files"></dd></div>
-            <div class="size-metric" tabindex="0" aria-describedby="stat-size-breakdown">
-              <dt>Size</dt>
-              <dd>
-                <span id="stat-size"></span>
-                <span id="stat-size-free" class="size-free"></span>
-                <span id="stat-size-breakdown" class="size-breakdown" role="tooltip">
-                  <span>Original torrents <strong id="stat-size-original"></strong></span>
-                  <span>Prepared media <strong id="stat-size-prepared"></strong></span>
-                  <span>Total <strong id="stat-size-total"></strong></span>
-                  <span id="stat-free-breakdown" hidden>Free on download disk <strong id="stat-free-value"></strong></span>
-                </span>
-              </dd>
-            </div>
+            <div id="stat-storage" tabindex="0"><dt>Size</dt><dd id="stat-size"></dd></div>
+            <div><dt>Preparing</dt><dd id="stat-prepare" class="prepare-stats"></dd></div>
             <div><dt>Downloading</dt><dd id="stat-downloading"></dd></div>
             <div><dt>Seeding</dt><dd id="stat-seeding"></dd></div>
             <div><dt>Download speed</dt><dd id="stat-download-speed"></dd></div>
@@ -176,6 +165,7 @@
     </section>
     <noscript>Enable JavaScript to use Torrentor.</noscript>
   </main>
+  <div id="size-breakdown" class="size-breakdown" role="tooltip" hidden></div>
 
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <form method="dialog" class="dialog-content">

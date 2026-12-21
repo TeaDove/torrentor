@@ -19,14 +19,23 @@ type activeDownload struct {
 	stop   func()
 	done   <-chan struct{}
 
-	playback     map[string]*playbackJob
-	archives     int
-	removing     bool
-	prioritizing bool
-	sampledAt    time.Time
+	playback      map[string]*playbackJob
+	playbackPlans map[string]map[string]PlaybackState
+	archives      int
+	removing      bool
+	prioritizing  bool
+	sampledAt     time.Time
 }
 
 func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
+	return r.torrentSnapshot(infoHash, false)
+}
+
+func (r *Service) GetTorrentDetails(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
+	return r.torrentSnapshot(infoHash, true)
+}
+
+func (r *Service) torrentSnapshot(infoHash metainfo.Hash, includePreparation bool) (*dto.TorrentEntity, bool) {
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
 
@@ -37,6 +46,10 @@ func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEnti
 
 	snapshot := snapshotTorrent(download.entity)
 	snapshot.Prepare = r.controls.Torrents[infoHash.String()].Prepare
+
+	if includePreparation {
+		snapshot.Preparation = r.prepareStatsLocked(download)
+	}
 
 	if len(download.playback) > 0 {
 		for _, file := range snapshot.FileHashMap {

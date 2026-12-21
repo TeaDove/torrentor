@@ -55,7 +55,7 @@ func (r *Presentation) getTorrent(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	torrent, ok := r.torrentorService.GetTorrentByInfoHash(infoHash)
+	torrent, ok := r.torrentorService.GetTorrentDetails(infoHash)
 	if !ok {
 		return &fiber.Error{Code: fiber.StatusNotFound, Message: torrentNotFoundMessage}
 	}

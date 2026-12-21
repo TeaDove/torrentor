@@ -25,7 +25,7 @@ func TestPlaybackProfilesPreserveMediaTimelineAndAudioChoice(t *testing.T) {
 	service, err := NewService(ctx)
 	require.NoError(t, err)
 
-	media, err := service.PreparePlayback(ctx, source, directory, "matroska")
+	media, err := service.PreparePlayback(ctx, source, directory, "matroska", nil)
 	require.NoError(t, err)
 
 	original, err := readMediaPlaylist(directory, videoPlaylist)
@@ -34,7 +34,16 @@ func TestPlaybackProfilesPreserveMediaTimelineAndAudioChoice(t *testing.T) {
 
 	reducedDir := filepath.Join(directory, "50")
 	require.NoError(t, os.Mkdir(reducedDir, 0o700))
-	require.NoError(t, service.PrepareReduced(ctx, directory, reducedDir, 50))
+
+	var progress EncodeProgress
+
+	err = service.PrepareReduced(ctx, directory, reducedDir, 50, func(update EncodeProgress) {
+		progress = update
+	})
+	require.NoError(t, err)
+	require.InDelta(t, original.duration, progress.Total, 1.0/24)
+	require.InDelta(t, original.duration, progress.Processed, 0.3)
+	require.Positive(t, progress.Speed)
 
 	reduced, err := readMediaPlaylist(reducedDir, videoPlaylist)
 	require.NoError(t, err)
@@ -44,7 +53,7 @@ func TestPlaybackProfilesPreserveMediaTimelineAndAudioChoice(t *testing.T) {
 
 	monoDir := filepath.Join(directory, "mono")
 	require.NoError(t, os.Mkdir(monoDir, 0o700))
-	require.NoError(t, service.PrepareMono(ctx, source, monoDir, "matroska", media.Audio))
+	require.NoError(t, service.PrepareMono(ctx, source, monoDir, "matroska", media.Audio, 0, nil))
 
 	monoPlaylist := filepath.Join(monoDir, "audio-"+media.Audio[0].ID+".m3u8")
 	channels, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "a:0",

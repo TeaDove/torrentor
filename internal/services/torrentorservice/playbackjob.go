@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 )
 
 var ErrInvalidPlaybackProfile = errors.New("invalid playback profile")
@@ -42,23 +43,90 @@ func (r *Service) reconcilePlaybackLocked(download *activeDownload, file *dto.Fi
 	}
 
 	options := r.controls.Torrents[file.Torrent.InfoHash.String()].Prepare
-	if cancelDisabledProfiles(download, file, options) || options == (dto.PrepareOptions{}) {
+	active := cancelDisabledProfiles(download, file, options)
+
+	if options == (dto.PrepareOptions{}) {
+		delete(download.playbackPlans, file.PathHash)
+
 		return
 	}
+
+	plan := r.planPlayback(download, file, options)
+
+	if download.playbackPlans == nil {
+		download.playbackPlans = make(map[string]map[string]PlaybackState)
+	}
+
+	download.playbackPlans[file.PathHash] = plan
+
+	if active {
+		return
+	}
+
+	for _, variant := range playbackProfiles() {
+		if plan[variant] == PlaybackQueued && (variant == "" || plan[""] == PlaybackReady) {
+			r.queuePlaybackLocked(download, file, variant)
+
+			return
+		}
+	}
+}
+
+func (r *Service) planPlayback(
+	download *activeDownload, file *dto.FileEntity, options dto.PrepareOptions,
+) map[string]PlaybackState {
+	plan := make(map[string]PlaybackState)
 
 	for _, variant := range playbackProfiles() {
 		if !wantsPlayback(options, variant) {
 			continue
 		}
 
-		if !r.profileNeedsPreparation(download, file, variant) {
+		if variant == AudioMono && !r.canPrepareMono(file, plan[""]) {
 			continue
 		}
 
-		r.queuePlaybackLocked(download, file, variant)
+		job := download.playback[playbackKey(file, variant)]
+		if job != nil && job.failed {
+			plan[variant] = PlaybackFailed
 
-		return
+			continue
+		}
+
+		state := r.cachedPlaybackState(file, variant)
+		if variant != "" && plan[""] == PlaybackFailed && state == PlaybackQueued {
+			state = PlaybackBlocked
+		}
+
+		plan[variant] = state
 	}
+
+	return plan
+}
+
+func (r *Service) canPrepareMono(file *dto.FileEntity, original PlaybackState) bool {
+	for _, stream := range file.Meta.Streams {
+		if stream.CodecType == dto.CodecTypeAudio {
+			return true
+		}
+	}
+
+	if len(file.Meta.Streams) > 0 {
+		return false
+	}
+
+	if original != PlaybackReady {
+		return true
+	}
+
+	media, err := readPlaybackMedia(file)
+	if err != nil {
+		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("playback.load.failed")
+
+		return false
+	}
+
+	return len(media.Audio) > 0
 }
 
 func cancelDisabledProfiles(download *activeDownload, file *dto.FileEntity, options dto.PrepareOptions) bool {
@@ -86,40 +154,25 @@ func cancelDisabledProfiles(download *activeDownload, file *dto.FileEntity, opti
 	return active
 }
 
-func (r *Service) profileNeedsPreparation(download *activeDownload, file *dto.FileEntity, variant string) bool {
+func (r *Service) cachedPlaybackState(file *dto.FileEntity, variant string) PlaybackState {
 	filename := filepath.Join(playbackDirectory(file), variant, variantManifest)
 
 	if variant == "" {
 		filename = filepath.Join(playbackDirectory(file), playbackManifest)
 	}
 
-	if download.playback[playbackKey(file, variant)] != nil {
-		return false
-	}
-
 	_, err := os.Stat(filename)
-	if !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			zerolog.Ctx(r.monitorContext).Warn().Err(err).Str("profile", variant).Msg("playback.inspect.failed")
-		}
 
-		return false
+	switch {
+	case err == nil:
+		return PlaybackReady
+	case errors.Is(err, os.ErrNotExist):
+		return PlaybackQueued
+	default:
+		zerolog.Ctx(r.monitorContext).Warn().Err(err).Str("profile", variant).Msg("playback.inspect.failed")
+
+		return PlaybackFailed
 	}
-
-	if variant == "" {
-		return true
-	}
-
-	media, err := readPlaybackMedia(file)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("playback.load.failed")
-		}
-
-		return false
-	}
-
-	return variant != AudioMono || len(media.Audio) > 0
 }
 
 func playbackKey(file *dto.FileEntity, variant string) string {
@@ -136,7 +189,7 @@ func (r *Service) queuePlaybackLocked(download *activeDownload, file *dto.FileEn
 	}
 
 	jobContext, cancel := context.WithCancel(r.monitorContext)
-	job := &playbackJob{cancel: cancel, done: make(chan struct{})}
+	job := &playbackJob{cancel: cancel, done: make(chan struct{}), queuedAt: time.Now()}
 	download.playback[playbackKey(file, variant)] = job
 
 	r.pendingOps.Go(func() { r.runPlaybackJob(jobContext, download, file, variant, job) })
@@ -164,6 +217,10 @@ func (r *Service) runPlaybackJob(
 		job.failed = true
 	} else {
 		delete(download.playback, playbackKey(file, variant))
+
+		if err == nil && file.Meta.Duration > 0 && !job.startedAt.IsZero() {
+			r.recordPlaybackRate(variant, time.Since(job.startedAt).Seconds()/file.Meta.Duration)
+		}
 	}
 
 	r.reconcilePlaybackLocked(download, file)
@@ -213,7 +270,16 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 		r.invalidatePreparedSize()
 	}()
 
-	err = r.encodePlayback(ctx, file, variant, partial, startedAt)
+	report := func(progress ffmpegservice.EncodeProgress) {
+		r.hashToTorrentMu.Lock()
+		defer r.hashToTorrentMu.Unlock()
+
+		if progress.Processed >= job.progress.Processed {
+			job.progress = progress
+		}
+	}
+
+	err = r.encodePlayback(ctx, file, variant, partial, startedAt, report)
 	if err != nil {
 		return errors.Wrap(err, "prepare playback tracks")
 	}
@@ -224,7 +290,8 @@ func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, var
 }
 
 func (r *Service) encodePlayback(
-	ctx context.Context, file *dto.FileEntity, variant, directory string, startedAt time.Time,
+	ctx context.Context, file *dto.FileEntity, variant, directory string,
+	startedAt time.Time, report ffmpegservice.ProgressReporter,
 ) error {
 	source, err := filepath.Abs(file.Location())
 	if err != nil {
@@ -232,7 +299,7 @@ func (r *Service) encodePlayback(
 	}
 
 	if variant == "" {
-		media, err := r.ffmpegService.PreparePlayback(ctx, source, directory, file.PlaybackFormat())
+		media, err := r.ffmpegService.PreparePlayback(ctx, source, directory, file.PlaybackFormat(), report)
 		if err != nil {
 			return errors.Wrap(err, "encode original playback")
 		}
@@ -242,7 +309,7 @@ func (r *Service) encodePlayback(
 		return writePlaybackMetadata(directory, playbackManifest, media)
 	}
 
-	err = r.encodeProfile(ctx, file, source, directory, variant)
+	err = r.encodeProfile(ctx, file, source, directory, variant, report)
 	if err != nil {
 		return errors.Wrap(err, "encode playback profile")
 	}
@@ -251,14 +318,18 @@ func (r *Service) encodePlayback(
 		PrepareProgress{State: PlaybackReady, Elapsed: time.Since(startedAt).Milliseconds()})
 }
 
-func (r *Service) encodeProfile(ctx context.Context, file *dto.FileEntity, source, directory, variant string) error {
+func (r *Service) encodeProfile(
+	ctx context.Context, file *dto.FileEntity, source, directory, variant string, report ffmpegservice.ProgressReporter,
+) error {
 	if variant == AudioMono {
 		media, err := readPlaybackMedia(file)
 		if err != nil {
 			return errors.Wrap(err, "load original audio tracks")
 		}
 
-		return r.ffmpegService.PrepareMono(ctx, source, directory, file.PlaybackFormat(), media.Audio)
+		return r.ffmpegService.PrepareMono(
+			ctx, source, directory, file.PlaybackFormat(), media.Audio, file.Meta.Duration, report,
+		)
 	}
 
 	original, err := filepath.Abs(playbackDirectory(file))
@@ -271,7 +342,7 @@ func (r *Service) encodeProfile(ctx context.Context, file *dto.FileEntity, sourc
 		percent = 80
 	}
 
-	return r.ffmpegService.PrepareReduced(ctx, original, directory, percent)
+	return r.ffmpegService.PrepareReduced(ctx, original, directory, percent, report)
 }
 
 func writePlaybackMetadata(directory, name string, value any) error {
@@ -286,32 +357,20 @@ func writePlaybackMetadata(directory, name string, value any) error {
 }
 
 func annotatePreparation(download *activeDownload, file *dto.FileEntity) {
-	if !file.Completed || !file.IsVideo() {
-		return
-	}
+	for variant, state := range download.playbackPlans[file.PathHash] {
+		job := download.playback[playbackKey(file, variant)]
+		progress := jobProgress(job)
 
-	original := download.playback[playbackKey(file, "")]
-	state := jobProgress(original).State
+		if progress.State == PlaybackPreparing {
+			file.Preparation = string(progress.State)
+			file.PreparePercent = progress.Percent
+			file.PrepareETASeconds = progress.ETASeconds
 
-	for _, variant := range []string{VideoSaver, VideoReduced, AudioMono} {
-		profileState := jobProgress(download.playback[playbackKey(file, variant)]).State
-		state = activePreparation(state, profileState)
-	}
+			return
+		}
 
-	if state != PlaybackIdle {
-		file.Preparation = string(state)
-	}
-}
-
-func activePreparation(current, next PlaybackState) PlaybackState {
-	switch {
-	case current == PlaybackPreparing || next == PlaybackPreparing:
-		return PlaybackPreparing
-	case current == PlaybackQueued || next == PlaybackQueued:
-		return PlaybackQueued
-	case current == PlaybackFailed || next == PlaybackFailed:
-		return PlaybackFailed
-	default:
-		return PlaybackIdle
+		if state == PlaybackQueued || (state == PlaybackFailed && file.Preparation == "") {
+			file.Preparation = string(state)
+		}
 	}
 }

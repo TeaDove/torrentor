@@ -140,19 +140,27 @@ func (r *Service) startTorrent(
 }
 
 type ServiceStats struct {
-	StartedAt        time.Time `json:"startedAt"`
-	TorrentsCount    int       `json:"torrentsCount"`
-	FilesCount       int       `json:"filesCount"`
-	TotalSize        string    `json:"totalSize"`
-	OriginalSize     string    `json:"originalSize"`
-	PreparedSize     string    `json:"preparedSize"`
-	FreeSize         string    `json:"freeSize,omitempty"`
-	DownloadsPaused  bool      `json:"downloadsPaused"`
-	UploadsPaused    bool      `json:"uploadsPaused"`
-	DownloadingCount int       `json:"downloadingCount"`
-	SeedingCount     int       `json:"seedingCount"`
-	DownloadRate     float64   `json:"downloadRate"`
-	UploadRate       float64   `json:"uploadRate"`
+	Storage          ServiceStorage   `json:"storage"`
+	Preparation      dto.PrepareStats `json:"preparation"`
+	StartedAt        time.Time        `json:"startedAt"`
+	TorrentsCount    int              `json:"torrentsCount"`
+	FilesCount       int              `json:"filesCount"`
+	TotalSize        string           `json:"totalSize"`
+	OriginalSize     string           `json:"originalSize"`
+	PreparedSize     string           `json:"preparedSize"`
+	FreeSize         string           `json:"freeSize,omitempty"`
+	DownloadsPaused  bool             `json:"downloadsPaused"`
+	UploadsPaused    bool             `json:"uploadsPaused"`
+	DownloadingCount int              `json:"downloadingCount"`
+	SeedingCount     int              `json:"seedingCount"`
+	DownloadRate     float64          `json:"downloadRate"`
+	UploadRate       float64          `json:"uploadRate"`
+}
+
+type ServiceStorage struct {
+	Original  convutils.Byte  `json:"original"`
+	Prepared  convutils.Byte  `json:"prepared"`
+	Available *convutils.Byte `json:"available,omitempty"`
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
@@ -162,6 +170,7 @@ func (r *Service) makeTorrentStats() ServiceStats {
 	defer r.hashToTorrentMu.RUnlock()
 
 	stats := ServiceStats{
+		Preparation:     r.prepareStatsLocked(nil),
 		StartedAt:       r.startedAt,
 		TorrentsCount:   len(r.hashToTorrent),
 		DownloadsPaused: r.controls.Paused,
@@ -194,7 +203,11 @@ func (r *Service) makeTorrentStats() ServiceStats {
 	stats.OriginalSize = size.String()
 	stats.PreparedSize = usage.bytes.String()
 	stats.TotalSize = (size + usage.bytes).String()
-	stats.FreeSize = usage.freeSize
+	stats.Storage = ServiceStorage{Original: size, Prepared: usage.bytes, Available: usage.freeSize}
+
+	if usage.freeSize != nil {
+		stats.FreeSize = usage.freeSize.String()
+	}
 
 	return stats
 }

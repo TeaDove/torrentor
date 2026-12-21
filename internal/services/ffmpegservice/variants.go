@@ -12,7 +12,9 @@ import (
 	"github.com/teadove/torrentor/internal/dto"
 )
 
-func (*Service) PrepareReduced(ctx context.Context, original, directory string, percent int) error {
+func (*Service) PrepareReduced(
+	ctx context.Context, original, directory string, percent int, report ProgressReporter,
+) error {
 	info, err := readMediaPlaylist(original, videoPlaylist)
 	if err != nil {
 		return errors.Wrap(err, "read original video timeline")
@@ -30,11 +32,14 @@ func (*Service) PrepareReduced(ctx context.Context, original, directory string, 
 	stream := playbackInput(filepath.Join(original, videoPlaylist), hlsFormat).
 		Output(videoPlaylist, options).GlobalArgs("-nostdin", "-v", "error")
 
-	return runFFmpeg(ctx, directory, stream)
+	return runFFmpegProgress(ctx, directory, stream, stageProgress(report, info.duration, 0, 1))
 }
 
-func (*Service) PrepareMono(ctx context.Context, source, directory, format string, tracks []dto.MediaTrack) error {
-	for _, track := range tracks {
+func (*Service) PrepareMono(
+	ctx context.Context, source, directory, format string,
+	tracks []dto.MediaTrack, duration float64, report ProgressReporter,
+) error {
+	for index, track := range tracks {
 		stem := "audio-" + track.ID
 		options := hlsOptions("init-"+stem+".mp4", "segment-"+stem+"-%06d.m4s", "4")
 		maps.Copy(options, ffmpeg.KwArgs{
@@ -44,7 +49,7 @@ func (*Service) PrepareMono(ctx context.Context, source, directory, format strin
 		stream := playbackInput(source, format).
 			Output(stem+".m3u8", options).GlobalArgs("-nostdin", "-v", "error")
 
-		err := runFFmpeg(ctx, directory, stream)
+		err := runFFmpegProgress(ctx, directory, stream, stageProgress(report, duration, index, len(tracks)))
 		if err != nil {
 			return errors.Wrap(err, "prepare mono audio track")
 		}

@@ -7,12 +7,12 @@ import (
 	"github.com/teadove/teasutils/utils/convutils"
 )
 
-func availableStorage(path string) (string, error) {
+func availableStorage(path string) (convutils.Byte, error) {
 	var stats syscall.Statfs_t
 
 	err := syscall.Statfs(path, &stats)
 	if err != nil {
-		return "", errors.Wrap(err, "read download filesystem space")
+		return 0, errors.Wrap(err, "read download filesystem space")
 	}
 
 	blockSize := stats.Frsize
@@ -22,5 +22,5 @@ func availableStorage(path string) (string, error) {
 
 	size := convutils.Byte(stats.Bavail) * convutils.Byte(blockSize)
 
-	return size.String(), nil
+	return size, nil
 }

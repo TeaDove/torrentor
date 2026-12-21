@@ -6,6 +6,7 @@ import (
 )
 
 type Metadata struct {
+	Duration  float64           `json:"-"`
 	Streams   []Stream          `json:"streams"`
 	StreamMap map[string]Stream `json:"-"`
 }

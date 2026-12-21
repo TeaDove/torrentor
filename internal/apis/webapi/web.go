@@ -67,6 +67,9 @@ var loginScript string
 //go:embed web/account.js
 var accountScript string
 
+//go:embed web/prepare.js
+var prepareScript string
+
 //go:embed web/paths.js
 var pathsScript string
 
@@ -84,6 +87,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/login.js", serveWebScript(loginScript))
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
+	site.Get("/assets/prepare.js", serveWebScript(prepareScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
 	site.Get("/assets/roomjoin.js", serveWebScript(roomJoinScript))
 	site.Get("/assets/watchroom.js", serveWebScript(watchRoomScript))

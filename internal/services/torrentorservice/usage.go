@@ -18,7 +18,7 @@ const preparedUsageInterval = time.Minute
 type preparedUsage struct {
 	measuredAt time.Time
 	bytes      convutils.Byte
-	freeSize   string
+	freeSize   *convutils.Byte
 	torrents   map[string]convutils.Byte
 	files      map[string]convutils.Byte
 }
@@ -42,9 +42,10 @@ func (r *Service) storageUsage() preparedUsage {
 	freeSize, err := availableStorage(r.torrentDataDir)
 	if err != nil {
 		zerolog.Ctx(r.monitorContext).Warn().Err(err).Msg("storage.free.failed")
+	} else {
+		usage.freeSize = new(freeSize)
 	}
 
-	usage.freeSize = freeSize
 	r.preparedUsage = usage
 
 	return usage
