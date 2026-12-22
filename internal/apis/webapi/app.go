@@ -78,6 +78,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Get("/torrents/:infoHash/files/:pathHash/watch-progress", r.watchProgress)
 	api.Put("/torrents/:infoHash/files/:pathHash/watch-progress", r.saveWatchProgress)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback", r.playbackStatus)
+	api.Get("/torrents/:infoHash/files/:pathHash/playback/segments", r.segmentSocket(ctx))
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/choice", r.savePlaybackChoice)
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/subtitle-delay", r.saveSubtitleDelay)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:asset", sandboxFileResponse, r.playbackAsset)

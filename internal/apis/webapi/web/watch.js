@@ -1,3 +1,4 @@
+import { createHLS } from "./segments.js";
 import { prepareEstimate } from "./prepare.js";
 import { appURL, goToLogin } from "./paths.js";
 import { setupWatchTogether } from "./watchroom.js";
@@ -279,7 +280,7 @@ function loadHLS() {
 }
 
 function startHLS(Hls, manifest, onError) {
-  const hls = new Hls();
+  const hls = createHLS(Hls, manifest);
   destroyPlayer = () => hls.destroy();
   setAudio = (id) => {
     const index = hls.audioTracks.findIndex((track) => track.url?.endsWith("/audio-" + id + ".m3u8"));

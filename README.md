@@ -24,7 +24,9 @@ Forward the original path and Host header over the loopback upstream. Open the m
 The mount scopes the session cookie to the app path. Use HTTPS with secure cookies. Probe `/healthz` on the
 upstream for liveness, regardless of the mount path.
 
-For Watch Together, proxy WebSocket upgrades for the `/rooms/<room>/sync` route under the same mount.
+Forward WebSocket upgrades for `/rooms/<room>/sync` and both Watch and guest routes ending in
+`/playback/segments`. Watch can fetch up to four HLS video segments in parallel over these connections.
+If a connection fails, playback falls back to HTTP. Downloads always serve the original files.
 With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` headers as described in the
 [nginx WebSocket documentation](https://nginx.org/en/docs/http/websocket.html).
 

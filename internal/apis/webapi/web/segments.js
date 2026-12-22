@@ -1,0 +1,139 @@
+const parallelSegments = 4;
+
+class SegmentChannel {
+  constructor(endpoint) {
+    this.endpoint = endpoint;
+  }
+
+  clear() {
+    this.cancel?.();
+    this.socket?.close();
+    this.socket = null;
+    this.name = null;
+    this.result = null;
+  }
+
+  take() {
+    const result = this.result;
+    this.result = null;
+    this.name = null;
+    return result;
+  }
+
+  request(name) {
+    if (this.name === name) return;
+    if (this.cancel) this.clear();
+
+    this.name = name;
+    this.result = new Promise((resolve) => {
+      const start = performance.now();
+      if (this.socket?.readyState !== WebSocket.OPEN) {
+        this.socket = new WebSocket(this.endpoint);
+        this.socket.binaryType = "arraybuffer";
+      }
+
+      const socket = this.socket;
+      const finish = (data) => {
+        clearTimeout(timer);
+        socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+        this.cancel = null;
+        if (!data) socket.close();
+        resolve(data ? { data, start, end: performance.now() } : null);
+      };
+      this.cancel = () => finish(null);
+      let timer = setTimeout(this.cancel, 5000);
+      const send = () => {
+        clearTimeout(timer);
+        timer = setTimeout(this.cancel, 60000);
+        socket.send(name);
+      };
+
+      socket.onmessage = ({ data }) => finish(data instanceof ArrayBuffer && data.byteLength ? data : null);
+      socket.onclose = socket.onerror = this.cancel;
+      if (socket.readyState === WebSocket.OPEN) send();
+      else socket.onopen = send;
+    }).catch(() => null);
+  }
+}
+
+export function createHLS(Hls, manifest) {
+  const directory = new URL(".", manifest).href;
+  const endpoint = new URL("../segments", directory);
+  endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+  const channels = Array.from({ length: parallelSegments }, () => new SegmentChannel(endpoint));
+  const clear = () => channels.forEach((channel) => channel.clear());
+  let disabled = typeof WebSocket === "undefined";
+
+  function prefetch(context) {
+    const { frag, url } = context;
+    if (disabled || frag.type !== "main" || !Number.isInteger(frag.sn)) return;
+    const details = hls.levels[frag.level]?.details;
+    if (!details || details.live || !details.fragments.length) return;
+    const fragments = details.fragments;
+    const index = frag.sn - fragments[0].sn;
+    if (fragments[index]?.url !== url) return;
+
+    const names = fragments.slice(index, index + parallelSegments).map((part) => {
+      if (!part.url.startsWith(directory) || part.byteRange.length) return null;
+      const name = part.url.slice(directory.length);
+      return /^(?:(?:50|80)\/)?segment-video-\d{6,}\.m4s$/.test(name) ? name : null;
+    });
+    if (!names[0]) return;
+
+    for (let offset = 0; offset < parallelSegments; offset++) {
+      const channel = channels[(index + offset) % parallelSegments];
+      if (names[offset]) channel.request(names[offset]);
+      else channel.clear();
+    }
+    return channels[index % parallelSegments].take();
+  }
+
+  class FragmentLoader extends Hls.DefaultConfig.loader {
+    load(context, config, callbacks) {
+      const request = prefetch(context);
+      if (!request) return super.load(context, config, callbacks);
+
+      this.context = context;
+      this.pending = callbacks;
+      this.stats.loading.start = performance.now();
+      request.then((result) => {
+        if (!this.pending) return;
+        this.pending = null;
+
+        if (!result) {
+          disabled = true;
+          clear();
+          this.stats.loading.start = 0;
+          super.load(context, config, callbacks);
+          return;
+        }
+
+        const { data, start, end } = result;
+        this.stats.loaded = this.stats.total = data.byteLength;
+        Object.assign(this.stats.loading, { start, first: end, end });
+        callbacks.onProgress?.(this.stats, context, data, null);
+        callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
+      });
+    }
+
+    abort() {
+      if (!this.pending) return super.abort();
+      const callbacks = this.pending;
+      this.pending = null;
+      this.stats.aborted = true;
+      clear();
+      callbacks.onAbort?.(this.stats, this.context, null);
+    }
+
+    destroy() {
+      if (this.pending) clear();
+      this.pending = null;
+      super.destroy();
+    }
+  }
+
+  const hls = new Hls({ fLoader: FragmentLoader });
+
+  hls.on(Hls.Events.DESTROYING, clear);
+  return hls;
+}
