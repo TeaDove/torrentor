@@ -20,15 +20,6 @@ func (r *Presentation) segmentSocket(ctx context.Context) fiber.Handler {
 			return fiber.ErrForbidden
 		}
 
-		access := fiber.Locals[roomAccess](c, roomAccessKey{})
-		if access.room != nil {
-			room := access.room
-
-			return r.serveSegments(ctx, c, room.video, func() bool {
-				return r.rooms.get(room.id) == room
-			})
-		}
-
 		hash, err := getInfoHashParams(c)
 		if err != nil {
 			return errors.WithStack(err)

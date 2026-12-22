@@ -32,7 +32,7 @@ type roomVideo struct {
 type watchRoom struct {
 	id         string
 	invitation string
-	guestKey   string
+	memberKey  string
 	owner      [sha256.Size]byte
 	video      roomVideo
 	expires    time.Time
@@ -44,12 +44,12 @@ type watchRoom struct {
 	closed      bool
 	viewers     map[string]int
 	connections int
-	hosts       int
 }
 
 type roomPlayback struct {
 	Position float64 `json:"position"`
 	Playing  bool    `json:"playing"`
+	Ended    bool    `json:"ended"`
 	Rate     float64 `json:"rate"`
 	Revision uint64  `json:"revision"`
 }
@@ -83,7 +83,7 @@ func (s *roomStore) create(owner [sha256.Size]byte, video roomVideo, position fl
 	room := &watchRoom{
 		id:         rand.Text(),
 		invitation: rand.Text(),
-		guestKey:   rand.Text(),
+		memberKey:  rand.Text(),
 		owner:      owner,
 		video:      video,
 		expires:    now.Add(roomLifetime),
@@ -182,7 +182,7 @@ func (r *watchRoom) update(next roomPlayback) error {
 		return nil
 	}
 
-	if next.Revision != r.state.Revision+1 || (next.Playing && r.hosts == 0) {
+	if next.Revision != r.state.Revision+1 || (next.Playing && r.connections == 0) {
 		return fiber.ErrConflict
 	}
 
@@ -197,18 +197,13 @@ func (r *watchRoom) connect(viewer string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.closed || r.connections >= roomConnectionLimit {
+	if r.closed || viewer == "" || r.connections >= roomConnectionLimit || !time.Now().Before(r.expires) {
 		return false
 	}
 
 	r.connections++
-
-	if viewer == "" {
-		r.hosts++
-	} else {
-		r.viewers[viewer]++
-		r.notify()
-	}
+	r.viewers[viewer]++
+	r.notify()
 
 	return true
 }
@@ -219,19 +214,12 @@ func (r *watchRoom) disconnect(viewer string) {
 
 	r.connections--
 
-	if viewer == "" {
-		r.hosts--
-
-		if r.hosts == 0 && !r.closed {
-			now := time.Now()
-			r.state.Position = r.positionAt(now)
-			r.state.Playing = false
-			r.state.Revision++
-			r.updated = now
-			r.notify()
-		}
-
-		return
+	if r.connections == 0 && !r.closed {
+		now := time.Now()
+		r.state.Position = r.positionAt(now)
+		r.state.Playing = false
+		r.state.Revision++
+		r.updated = now
 	}
 
 	r.viewers[viewer]--

@@ -15,12 +15,7 @@
 <body>
   <main class="shell main watch-page">
     <h1>Watch together</h1>
-    <form id="room-join" class="watch-room" method="post" data-join="{{join_path}}">
-      <label for="guest-nickname">Nickname</label>
-      <input id="guest-nickname" class="field" maxlength="32" autocomplete="nickname" required>
-      <div><button class="button" type="submit">Join room</button></div>
-      <p id="room-join-status" class="feedback" role="status" hidden></p>
-    </form>
+    <p id="room-join-status" class="feedback" role="status" data-join="{{join_path}}">Joining room…</p>
   </main>
 </body>
 </html>

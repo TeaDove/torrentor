@@ -24,7 +24,7 @@ Forward the original path and Host header over the loopback upstream. Open the m
 The mount scopes the session cookie to the app path. Use HTTPS with secure cookies. Probe `/healthz` on the
 upstream for liveness, regardless of the mount path.
 
-Forward WebSocket upgrades for `/rooms/<room>/sync` and both Watch and guest routes ending in
+Forward WebSocket upgrades for `/rooms/<room>/sync` and authenticated Watch routes ending in
 `/playback/segments`. Watch can fetch up to four HLS video segments in parallel over these connections.
 If a connection fails, playback falls back to HTTP. Downloads always serve the original files.
 With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` headers as described in the
@@ -32,10 +32,10 @@ With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` hea
 
 ## Watch Together
 
-Open a downloaded video and choose **Watch together** once the player is ready. Copy the invite link.
-Guests enter a nickname and can play that room's video. The host controls playback. Audio and subtitle
-choices are local to each viewer. The invite is valid until the host ends the room or eight hours elapse.
-Rooms are stored in memory and end when the service restarts.
+Open a video and choose **Watch together**. Use **Copy invite** to share access to the room.
+Each viewer must sign in. The invite works for up to eight hours. Everyone in the room can play,
+pause, seek, copy the invitation or end the room. Progress is saved in each viewer's watch history.
+Quality, sound and subtitles are personal. Rooms end on service restart or when the creator signs out.
 
 ## Local development
 

@@ -29,9 +29,7 @@ const delayFormatter = new Intl.NumberFormat(undefined, { minimumFractionDigits:
 const originalCueTimes = new WeakMap();
 const source = appURL(video.dataset.playback);
 const directMedia = video.dataset.media ? appURL(video.dataset.media) : "";
-const guest = !video.dataset.watchSource;
-const watchHistory = guest ? Promise.resolve()
-  : trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
+const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
 setupWatchTogether(video);
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames([navigator.language], { type: "language" })
@@ -62,7 +60,7 @@ function status(message, error = false) {
 async function request(path, options) {
   const response = await fetch(path, options);
 
-  if (response.status === 401 && !guest) {
+  if (response.status === 401) {
     goToLogin();
     throw new Error("Sign in to continue.");
   }
@@ -201,7 +199,7 @@ function previewSubtitleDelay() {
 
 function saveSubtitleDelay() {
   const choice = previewSubtitleDelay();
-  if (!choice || guest) return;
+  if (!choice) return;
 
   pendingDelaySave = pendingDelaySave
     .then(() => request(source + "/subtitle-delay", {
@@ -266,7 +264,6 @@ function previewSubtitleSize() {
 
 function saveSubtitleSize() {
   const size = previewSubtitleSize();
-  if (guest) return;
   pendingStyleSave = pendingStyleSave
     .then(() => request(appURL("api/settings/subtitles"), {
       method: "PUT",
@@ -329,7 +326,7 @@ function startNativeHLS(manifest, tracks) {
 
 function playbackError(message) {
   status(message, true);
-  retry.hidden = !source || guest;
+  retry.hidden = !source;
 }
 
 function formatPrepareTime(ms) {
@@ -579,8 +576,6 @@ async function selectQuality() {
 }
 
 function saveChoice() {
-  if (guest) return;
-
   const choice = { audio: audioSelect.value, subtitle: subtitleSelect.value };
 
   pendingSave = pendingSave

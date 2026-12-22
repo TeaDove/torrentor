@@ -28,6 +28,10 @@ form.addEventListener("submit", async (event) => {
 
     const next = new URLSearchParams(location.search).get("next") ?? "";
     const route = /^(?:history\/?|torrents\/[a-f0-9]{40}(?:\/watch\/[A-Za-z0-9_-]+={0,2})?\/?)$/i.test(next) ? next : "";
+    if (/^rooms\/[a-z0-9]+$/i.test(next)) {
+      location.replace(appURL(next) + location.hash);
+      return;
+    }
     location.replace(appURL(route));
   } catch (error) {
     feedback.textContent = error.message || "Unable to sign in. Try again.";

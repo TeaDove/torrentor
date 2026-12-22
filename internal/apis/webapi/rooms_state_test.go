@@ -23,7 +23,7 @@ func TestWatchRoomRetriesAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, room, repeated)
 
-	require.True(t, room.connect(""))
+	require.True(t, room.connect("First"))
 
 	state := roomPlayback{Position: 20, Playing: true, Rate: 1, Revision: 1}
 	require.NoError(t, room.update(state))
@@ -41,7 +41,7 @@ func TestWatchRoomRetriesAndRevocation(t *testing.T) {
 	require.ErrorIs(t, room.update(roomPlayback{Rate: 1, Revision: 2}), fiber.ErrNotFound)
 }
 
-func TestWatchGuestCookieIsScopedToRoom(t *testing.T) {
+func TestMembershipIsScopedToSessionAndRoom(t *testing.T) {
 	t.Parallel()
 
 	store := roomStore{rooms: make(map[string]*watchRoom)}
@@ -52,12 +52,11 @@ func TestWatchGuestCookieIsScopedToRoom(t *testing.T) {
 	second, err := store.create([sha256.Size]byte{}, roomVideo{pathHash: "second"}, 0)
 	require.NoError(t, err)
 
-	const encoded = "Vmlld2Vy"
-	cookie := encoded + "." + first.signGuest(encoded)
+	session := sha256.Sum256([]byte("login"))
+	other := sha256.Sum256([]byte("new login"))
 
-	require.Equal(t, "Viewer", first.guestName(cookie))
-	require.Empty(t, second.guestName(cookie))
-	require.Empty(t, first.guestName("Vmlld2VyMg."+first.signGuest(encoded)))
+	require.NotEqual(t, first.memberToken(session), first.memberToken(other))
+	require.NotEqual(t, first.memberToken(session), second.memberToken(session))
 }
 
 func TestWatchRoomViewerPresence(t *testing.T) {
@@ -82,26 +81,31 @@ func TestWatchRoomViewerPresence(t *testing.T) {
 	require.Empty(t, snapshot.Viewers)
 }
 
-func TestWatchRoomPausesWhenLastHostDisconnects(t *testing.T) {
+func TestWatchRoomPausesWhenLastViewerDisconnects(t *testing.T) {
 	t.Parallel()
 
 	store := roomStore{rooms: make(map[string]*watchRoom)}
 
 	room, err := store.create([sha256.Size]byte{}, roomVideo{}, 0)
 	require.NoError(t, err)
-	require.True(t, room.connect(""))
-	require.True(t, room.connect(""))
+	require.True(t, room.connect("First"))
+	require.True(t, room.connect("First"))
 	require.True(t, room.connect("Viewer"))
 	require.NoError(t, room.update(roomPlayback{Position: 20, Playing: true, Rate: 2, Revision: 1}))
 
 	room.updated = time.Now().Add(-2 * time.Second)
-	room.disconnect("")
+	room.disconnect("First")
 
-	playing, changed, open := room.snapshot()
+	playing, _, open := room.snapshot()
 	require.True(t, open)
 	require.True(t, playing.Playing)
 
-	room.disconnect("")
+	room.disconnect("First")
+	remaining, changed, _ := room.snapshot()
+	require.True(t, remaining.Playing)
+	require.Equal(t, []string{"Viewer"}, remaining.Viewers)
+
+	room.disconnect("Viewer")
 	select {
 	case <-changed:
 	default:
@@ -114,7 +118,7 @@ func TestWatchRoomPausesWhenLastHostDisconnects(t *testing.T) {
 	require.GreaterOrEqual(t, paused.Position, playing.Position)
 	require.EqualValues(t, 2, paused.Revision)
 	require.ErrorIs(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 3}), fiber.ErrConflict)
-	require.True(t, room.connect(""))
+	require.True(t, room.connect("First"))
 	require.NoError(t, room.update(roomPlayback{Position: 30, Playing: true, Rate: 1, Revision: 2}))
 
 	reconnected, _, _ := room.snapshot()

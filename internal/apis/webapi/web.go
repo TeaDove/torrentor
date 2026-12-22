@@ -124,7 +124,7 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	return r.sendWatchVideo(c, file, roomAccess{signedIn: true})
+	return r.sendWatchVideo(c, file, nil)
 }
 
 func validateWatchFile(file *dto.FileEntity) error {
@@ -139,32 +139,21 @@ func validateWatchFile(file *dto.FileEntity) error {
 	return nil
 }
 
-func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, access roomAccess) error {
+func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, room *watchRoom) error {
 	detail := "torrents/" + file.Torrent.InfoHash.String()
 	media := "api/" + detail + "/files/" + file.PathHash
 	progress, hash, pathHash := media+"/watch-progress", file.Torrent.InfoHash.String(), file.PathHash
-	linksHidden, header, accountScriptTag := "", headerHTML, "<script type=\"module\" src=\"assets/account.js\"></script>"
-
-	if !access.signedIn {
-		media = access.room.path() + "/file"
-		progress, hash, pathHash, detail = "", "", "", ""
-		linksHidden, accountScriptTag = "hidden", ""
-		header = "<header class=\"site-header\"><div class=\"shell site-toolbar\"><strong>Torrentor</strong></div></header>"
-	}
 
 	document := r.renderHTML(
 		watchHTML,
 		"{{video_title}}", html.EscapeString(file.Name),
 		"{{download_source}}", html.EscapeString(media),
-		"{{video_attributes}}", watchVideoAttributes(file, media, access),
+		"{{video_attributes}}", watchVideoAttributes(file, media, room),
 		"{{watch_source}}", html.EscapeString(progress),
 		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
 		"{{torrent_page}}", html.EscapeString(detail),
 		"{{torrent_hash}}", html.EscapeString(hash),
 		"{{file_hash}}", html.EscapeString(pathHash),
-		"{{account_links_hidden}}", linksHidden,
-		"{{watch_header}}", header,
-		"{{account_script}}", accountScriptTag,
 	)
 
 	return sendHTML(c, document)
@@ -176,25 +165,20 @@ func (r *Presentation) renderHTML(document string, values ...string) string {
 	return strings.NewReplacer(values...).Replace(document)
 }
 
-func watchVideoAttributes(file *dto.FileEntity, media string, access roomAccess) string {
+func watchVideoAttributes(file *dto.FileEntity, media string, room *watchRoom) string {
 	source := media + "/playback"
-	if !access.signedIn {
-		source = access.room.path() + "/playback"
-	}
 
 	attributes := "data-playback=\"" + html.EscapeString(source) + "\""
 	if file.PlaybackFormat() == "" {
 		attributes += " data-media=\"" + html.EscapeString(media) + "\""
 	}
 
-	if access.room == nil {
+	if room == nil {
 		return attributes + " autoplay"
 	}
 
-	attributes += " data-room=\"" + html.EscapeString(access.room.path()) + "\""
-	if access.host {
-		attributes += " data-invitation=\"" + html.EscapeString(access.room.invitation) + "\""
-	}
+	attributes += " data-room=\"" + html.EscapeString(room.path()) + "\""
+	attributes += " data-invitation=\"" + html.EscapeString(room.invitation) + "\""
 
 	return attributes
 }
