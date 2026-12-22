@@ -12,18 +12,29 @@ const movie = {
 
 test("direct playback counts embedded sound exactly once", () => {
   const { total, audio } = mediaRates(movie, true, "", "", "1");
-  assert.equal(requiredRate(total), "156 KB/s");
-  assert.equal(requiredRate(audio), "39 KB/s");
+  assert.equal(requiredRate(total), "120 KB/s");
+  assert.equal(requiredRate(audio), "30 KB/s");
 });
 
-test("HLS estimates follow the chosen video, language and sound profile", () => {
+test("HLS rates follow the chosen video, language and sound profile", () => {
   assert.equal(mediaRates(movie, false, "", "", "1").total, 111000);
   assert.equal(mediaRates(movie, true, "50", "", "").total, 66000);
   assert.equal(mediaRates(movie, true, "50", "mono", "2").total, 54000);
   assert.equal(mediaRates(movie, true, "", "mono", "2").total, 98000);
-  const reduced = mediaRates(movie, false, "80", "", "2");
-  assert.equal(reduced.total, 92000);
-  assert.equal(reduced.estimated, true);
+  const reduced = mediaRates(movie, true, "50", "mono", "2");
+  assert.equal(requiredRate(reduced.total), "54 KB/s");
+  assert.equal(requiredRate(reduced.audio), "8 KB/s");
+});
+
+test("unmeasured video and audio tracks do not show guessed rates", () => {
+  const missingVideo = mediaRates(movie, false, "80", "", "2");
+  assert.equal(requiredRate(missingVideo.total), "");
+  assert.equal(requiredRate(missingVideo.audio), "20 KB/s");
+  const missingAudio = mediaRates(movie, false, "50", "mono", "1");
+  assert.equal(requiredRate(missingAudio.total), "");
+  assert.equal(requiredRate(missingAudio.audio), "");
+  const silent = mediaRates({ ...movie, media: { audio: [] } }, false, "50", "", "");
+  assert.equal(requiredRate(silent.total), "46 KB/s");
 });
 
 test("throughput adds parallel bytes once and expires idle transfers", () => {

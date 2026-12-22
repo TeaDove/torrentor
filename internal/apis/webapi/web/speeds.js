@@ -1,4 +1,3 @@
-const margin = 1.3;
 const windowMs = 5000;
 
 export function mediaRates(playback, direct, video, sound, audioID, mediaDuration) {
@@ -13,11 +12,10 @@ export function mediaRates(playback, direct, video, sound, audioID, mediaDuratio
   const selected = tracks.find((track) => track.id === audioID) ?? tracks.find((track) => track.default) ?? tracks[0];
   const sizes = playback.trackBytes ?? {};
   const audioSize = selected && sizes[(sound ? "mono/" : "") + "audio-" + selected.id];
-  const audio = !selected ? 0 : audioSize ? audioSize / duration : sound ? 8000 : 20000;
+  const audio = audioSize ? audioSize / duration : undefined;
   const videoSize = sizes[(video ? video + "/" : "") + "video"];
-  const original = sizes.video ? sizes.video / duration : source - (embedded || 0);
-  const picture = videoSize ? videoSize / duration : original * (video ? Number(video) / 100 : 1);
-  return { total: picture + audio, audio, estimated: !videoSize || Boolean(selected && !audioSize) };
+  if (!videoSize || (selected && !audioSize)) return { audio };
+  return { total: (videoSize + (audioSize ?? 0)) / duration, audio };
 }
 
 export function formatRate(bytes) {
@@ -28,7 +26,7 @@ export function formatRate(bytes) {
 }
 
 export function requiredRate(bytes) {
-  return bytes > 0 ? formatRate(bytes * margin) : "";
+  return bytes > 0 ? formatRate(bytes) : "";
 }
 
 export function transferMeter(now = performance.now()) {

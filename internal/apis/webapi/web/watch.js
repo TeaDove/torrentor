@@ -379,15 +379,12 @@ function renderProfileOptions() {
       const choice = sound ? rates(qualitySelect.value, key) : rates(key, soundSelect.value);
       const name = !key ? "Original" : sound ? "Mono" : key + "%";
       const speed = requiredRate(sound ? choice.audio : choice.total);
-      const estimate = !sound && choice.estimated && speed ? "≈ " : "";
-      const value = speed ? estimate + speed : sound && !key && directMedia && !qualitySelect.value ? "Included" : "";
+      const value = speed || (sound && !key && directMedia && !qualitySelect.value ? "Included" : "");
       option.textContent = [name, value, labels[state]].filter(Boolean).join(" · ");
       option.disabled = state === "idle" || state === "failed" || state === "blocked";
     }
   }
-  document.getElementById("quality-hint").textContent = "Includes 30% headroom." +
-    (inactive
-      ? " Enable more options in Prepare." : "");
+  document.getElementById("quality-hint").hidden = !inactive;
 }
 
 async function loadPreparation() {
