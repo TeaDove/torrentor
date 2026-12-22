@@ -112,7 +112,7 @@ function sizeValue(entry, pending = entry.preparedSizePending) {
   return value;
 }
 
-function renderPrepareStats(target, prepare, compact = false) {
+function renderPrepareStats(target, prepare) {
   const running = prepare?.running ?? 0;
   const remaining = running + (prepare?.queued ?? 0);
   const estimate = prepareEstimate(prepare?.percent, prepare?.etaSeconds);
@@ -121,7 +121,7 @@ function renderPrepareStats(target, prepare, compact = false) {
   if (prepare?.blocked) errors.push(prepare.blocked + " blocked");
 
   target.replaceChildren();
-  if (!compact || remaining || prepare?.percent !== 100) {
+  if (remaining || prepare?.percent !== 100) {
     target.append(node("span", running + " running · " + remaining + " left"));
   }
   if (estimate || remaining) {
@@ -503,7 +503,7 @@ function renderFacts(torrent) {
   facts.replaceChildren();
   addFact(facts, "Size", sizeValue(torrent));
   const preparation = node("div", undefined, "prepare-stats");
-  renderPrepareStats(preparation, torrent.preparation, true);
+  renderPrepareStats(preparation, torrent.preparation);
   addFact(facts, "Preparing", preparation);
   addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Added", date(torrent.createdAt));
