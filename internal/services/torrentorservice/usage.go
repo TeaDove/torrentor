@@ -25,6 +25,7 @@ type preparedUsage struct {
 	freeSize   *convutils.Byte
 	torrents   map[string]convutils.Byte
 	files      map[string]convutils.Byte
+	tracks     map[string]map[string]int64
 }
 
 func (r *Service) storageUsage() preparedUsage {
@@ -155,10 +156,55 @@ func (r *preparedUsage) add(path string, size convutils.Byte) {
 
 	r.torrents[hash] += size
 
-	file, _, ok := strings.Cut(remainder, "/")
+	file, asset, ok := strings.Cut(remainder, "/")
 	if ok {
-		r.files[hash+"/"+file] += size
+		key := hash + "/" + file
+		r.files[key] += size
+		r.addTrack(key, asset, int64(size))
 	}
+}
+
+func (r *preparedUsage) addTrack(key, asset string, size int64) {
+	asset, ok := strings.CutPrefix(asset, playbackFolder+"/")
+	if !ok || !strings.HasSuffix(asset, ".m4s") {
+		return
+	}
+
+	profile, name, nested := strings.Cut(asset, "/")
+	if !nested {
+		profile, name = "", asset
+	} else if !validProfile(profile) {
+		return
+	}
+
+	stem, ok := strings.CutPrefix(name, "segment-")
+	if !ok || strings.Contains(stem, "/") {
+		return
+	}
+
+	last := strings.LastIndexByte(stem, '-')
+	if last < 0 {
+		return
+	}
+
+	track := stem[:last]
+	if track != "video" && !strings.HasPrefix(track, "audio-") {
+		return
+	}
+
+	if r.tracks == nil {
+		r.tracks = make(map[string]map[string]int64)
+	}
+
+	if r.tracks[key] == nil {
+		r.tracks[key] = make(map[string]int64)
+	}
+
+	if profile != "" {
+		track = profile + "/" + track
+	}
+
+	r.tracks[key][track] += size
 }
 
 func (r *Service) invalidatePreparedSize() {

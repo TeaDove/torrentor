@@ -43,7 +43,8 @@ function player(t) {
     on(event, handler) { this[event] = handler; }
   }
 
-  const hls = createHLS(Player, media + "master.m3u8?video=50");
+  const received = [];
+  const hls = createHLS(Player, media + "master.m3u8?video=50", (count) => received.push(count));
   t.after(() => hls.destroy());
 
   function load(index, type = "main") {
@@ -55,14 +56,29 @@ function player(t) {
     return loader;
   }
 
-  return { hls, load, sockets, sent, delivered, http, fragments, media };
+  return { hls, load, sockets, sent, delivered, http, fragments, media, received };
 }
+
+test("counts chunks on arrival and only delivers a complete segment", async (t) => {
+  const { load, sockets, delivered, received } = player(t);
+  load(0);
+  sockets[0].onmessage({ data: "3" });
+  sockets[0].onmessage({ data: Uint8Array.of(7, 8).buffer });
+  sockets[1].complete(4);
+  await new Promise(setImmediate);
+  assert.deepEqual(received, [2, 1]);
+  assert.deepEqual(delivered, []);
+  sockets[0].complete(9);
+  await new Promise(setImmediate);
+  assert.deepEqual(received, [2, 1, 1]);
+  assert.deepEqual(delivered, [7]);
+});
 
 test("four connections fetch ahead and deliver out-of-order results in playlist order", async (t) => {
   const { load, sockets, sent, delivered, media } = player(t);
   load(0);
   assert.equal(sockets.length, 4);
-  assert.equal(sockets[0].endpoint, new URL("../segments", media).href.replace("https:", "wss:"));
+  assert.equal(sockets[0].endpoint, new URL("../segments?chunks=1", media).href.replace("https:", "wss:"));
   assert.equal(new Set(sent).size, 4);
   sockets[1].complete(1);
   await Promise.resolve();

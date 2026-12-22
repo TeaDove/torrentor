@@ -1,7 +1,8 @@
 const parallelSegments = 4;
 
 class SegmentChannel {
-  constructor(endpoint) {
+  constructor(endpoint, recordBytes) {
+    this.recordBytes = recordBytes;
     this.endpoint = endpoint;
   }
 
@@ -48,7 +49,7 @@ class SegmentChannel {
         socket.send(name);
       };
 
-      socket.onmessage = ({ data }) => finish(data instanceof ArrayBuffer && data.byteLength ? data : null);
+      socket.onmessage = receiveSegment(finish, this.recordBytes);
       socket.onclose = socket.onerror = this.cancel;
       if (socket.readyState === WebSocket.OPEN) send();
       else socket.onopen = send;
@@ -56,11 +57,31 @@ class SegmentChannel {
   }
 }
 
-export function createHLS(Hls, manifest) {
+function receiveSegment(finish, recordBytes) {
+  let segment;
+  let received = 0;
+  return ({ data }) => {
+    if (typeof data === "string") {
+      const size = Number(data);
+      if (segment || !Number.isInteger(size) || size <= 0 || size > 16 * 1024 * 1024) return finish(null);
+      segment = new Uint8Array(size);
+      return;
+    }
+    if (!(data instanceof ArrayBuffer) || !data.byteLength) return finish(null);
+    recordBytes(data.byteLength);
+    if (!segment) return finish(data);
+    if (received + data.byteLength > segment.length) return finish(null);
+    segment.set(new Uint8Array(data), received);
+    received += data.byteLength;
+    if (received === segment.length) finish(segment.buffer);
+  };
+}
+
+export function createHLS(Hls, manifest, recordBytes = () => {}) {
   const directory = new URL(".", manifest).href;
-  const endpoint = new URL("../segments", directory);
+  const endpoint = new URL("../segments?chunks=1", directory);
   endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
-  const channels = Array.from({ length: parallelSegments }, () => new SegmentChannel(endpoint));
+  const channels = Array.from({ length: parallelSegments }, () => new SegmentChannel(endpoint, recordBytes));
   const clear = () => channels.forEach((channel) => channel.clear());
   let disabled = typeof WebSocket === "undefined";
 
@@ -132,7 +153,17 @@ export function createHLS(Hls, manifest) {
     }
   }
 
-  const hls = new Hls({ fLoader: FragmentLoader });
+  const hls = new Hls({
+    fLoader: FragmentLoader,
+    xhrSetup(xhr, url) {
+      if (!url.startsWith(directory) || !url.endsWith(".m4s")) return;
+      let previous = 0;
+      xhr.addEventListener("progress", ({ loaded }) => {
+        recordBytes(loaded - previous);
+        previous = loaded;
+      });
+    },
+  });
 
   hls.on(Hls.Events.DESTROYING, clear);
   return hls;

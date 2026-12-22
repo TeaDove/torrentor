@@ -6,9 +6,10 @@ import (
 )
 
 type Metadata struct {
-	Duration  float64           `json:"-"`
-	Streams   []Stream          `json:"streams"`
-	StreamMap map[string]Stream `json:"-"`
+	AudioBytesPerSecond float64           `json:"-"`
+	Duration            float64           `json:"-"`
+	Streams             []Stream          `json:"streams"`
+	StreamMap           map[string]Stream `json:"-"`
 }
 
 func (r *Metadata) AudioStreamsAsStrings() []string {
@@ -25,6 +26,7 @@ func (r *Metadata) AudioStreamsAsStrings() []string {
 
 type Stream struct {
 	Index         int         `json:"index"`
+	BitRate       string      `json:"bit_rate,omitempty"`
 	CodecName     string      `json:"codec_name"`
 	CodecLongName string      `json:"codec_long_name"`
 	CodecType     CodecType   `json:"codec_type"`

@@ -24,10 +24,31 @@
       <a class="button secondary" href="{{download_source}}" download {{account_links_hidden}}>Download video</a>
       <button id="watch-together" class="button secondary" type="button" hidden>Watch together</button>
       <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>
-      <button id="playback-settings-button" class="button secondary" type="button"
-        popovertarget="playback-tracks" aria-label="Playback settings" title="Playback settings" hidden>
-        <span aria-hidden="true">⚙︎</span>
-      </button>
+      <div class="watch-tools">
+        <button id="watch-debug-button" class="button secondary" type="button" popovertarget="watch-debug"
+          aria-label="Playback diagnostics" title="Playback diagnostics">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3l2 2m6-2-2 2M8 10V9a4 4 0 0 1 8 0v1M6 13H3m18 0h-3M7 10 4 9 3 7m14 3 3-1 1-2M7 17l-3 1-1 2m14-3 3 1 1 2"/>
+            <rect x="6" y="9" width="12" height="12" rx="5"/>
+            <path d="M12 14v7"/>
+          </svg>
+        </button>
+        <button id="playback-settings-button" class="button secondary" type="button"
+          popovertarget="playback-tracks" aria-label="Playback settings" title="Playback settings" hidden>
+          <span aria-hidden="true">⚙︎</span>
+        </button>
+      </div>
+    </div>
+    <div id="watch-debug" class="playback-tracks" popover role="group" aria-label="Playback diagnostics">
+      <div class="speed-readout">
+        <span>Download speed</span>
+        <output id="watch-speed" aria-live="off">—</output>
+        <small id="watch-speed-note"></small>
+      </div>
+      <h2>Preparation time</h2>
+      <dl id="prepare-times"></dl>
+      <p id="no-prepare-times">No preparation times available.</p>
     </div>
     <section id="watch-room" class="watch-room" aria-label="Watch together" hidden>
       <p id="watch-room-status" class="feedback" role="status"></p>
@@ -46,18 +67,18 @@
       <details id="quality-control" name="playback-setting">
         <summary><span>Quality</span><span class="setting-value" data-setting-value="quality">Original</span></summary>
         <div class="quality-options">
-          <label for="watch-quality">Video</label>
+          <label for="watch-quality">Video · total speed</label>
           <select id="watch-quality" class="field">
             <option value="">Original</option>
             <option value="80">80% bitrate</option>
             <option value="50">50% bitrate</option>
           </select>
-          <label for="watch-sound">Sound</label>
+          <label for="watch-sound">Sound · audio only</label>
           <select id="watch-sound" class="field">
             <option value="">Original</option>
             <option value="mono">Mono</option>
           </select>
-          <p id="prepare-times" class="feedback" aria-live="polite" hidden></p>
+          <p id="quality-hint"></p>
         </div>
       </details>
       <details id="audio-control" name="playback-setting" hidden>

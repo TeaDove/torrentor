@@ -731,17 +731,67 @@ dialog::backdrop { background: #0c1713a0; }
   margin-inline: auto;
 }
 
-#playback-settings-button {
+.watch-tools {
+  display: flex;
+  gap: 0.5rem;
   margin-inline-start: auto;
+}
+
+.watch-tools .button {
+  padding: 0;
   min-inline-size: 2.75rem;
   min-block-size: 2.75rem;
   font-size: 1.25rem;
   line-height: 1;
 }
 
+.watch-page:has(#watch-debug:popover-open) #watch-debug-button,
 .watch-page:has(#playback-tracks:popover-open) #playback-settings-button {
   background: var(--accent-soft);
 }
+
+#watch-debug {
+  padding: 0.55rem;
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed-readout {
+  display: grid;
+  padding: 0.6rem 0.8rem;
+  background: var(--surface-muted);
+  border-radius: 0.4rem;
+}
+
+#watch-speed {
+  color: var(--accent);
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+#watch-speed-note,
+#no-prepare-times,
+#quality-hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+#watch-debug h2 {
+  font-size: 0.94rem;
+  margin: 0.8rem 0.55rem 0.25rem;
+}
+
+#prepare-times {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.45rem;
+  margin: 0 0.55rem 0.4rem;
+}
+
+#prepare-times dt { color: var(--muted); }
+#prepare-times dd { margin: 0; text-align: end; }
+#no-prepare-times { margin: 0 0.55rem 0.55rem; }
+#quality-hint { margin: 0.15rem 0.5rem 0; }
 
 .playback-tracks {
   position: fixed;

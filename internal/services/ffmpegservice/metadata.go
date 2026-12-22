@@ -35,7 +35,8 @@ func (r *Service) ExportMetadata(ctx context.Context, filePath string) (dto.Meta
 	}
 
 	metadata := report.Metadata
-	metadata.Duration = probeDuration(ctx, report.Format.Duration)
+	metadata.Duration = probeNumber(ctx, report.Format.Duration)
+	metadata.AudioBytesPerSecond = sourceAudioRate(ctx, metadata.Streams)
 
 	metadata.StreamMap = make(map[string]dto.Stream, len(metadata.Streams))
 	for _, stream := range metadata.Streams {
@@ -45,14 +46,33 @@ func (r *Service) ExportMetadata(ctx context.Context, filePath string) (dto.Meta
 	return metadata, nil
 }
 
-func probeDuration(ctx context.Context, value string) float64 {
+func sourceAudioRate(ctx context.Context, streams []dto.Stream) float64 {
+	var total float64
+
+	for _, stream := range streams {
+		if stream.CodecType != dto.CodecTypeAudio {
+			continue
+		}
+
+		rate := probeNumber(ctx, stream.BitRate)
+		if rate == 0 {
+			return 0
+		}
+
+		total += rate / 8
+	}
+
+	return total
+}
+
+func probeNumber(ctx context.Context, value string) float64 {
 	if value == "" || value == "N/A" {
 		return 0
 	}
 
 	seconds, err := strconv.ParseFloat(value, 64)
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("ffprobe.duration.invalid")
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("ffprobe.number.invalid")
 
 		return 0
 	}

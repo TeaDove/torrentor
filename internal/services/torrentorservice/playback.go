@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	playbackFolder      = "playback-v1"
 	playbackManifest    = "tracks.json"
 	variantManifest     = "prepared.json"
 	playbackTimeout     = 2 * time.Hour
@@ -57,8 +58,12 @@ type PrepareProgress struct {
 
 type Playback struct {
 	PrepareProgress
-	Media    *dto.PlaybackMedia         `json:"media,omitempty"`
-	Profiles map[string]PrepareProgress `json:"profiles,omitempty"`
+	SourceBytes     int64                      `json:"sourceBytes"`
+	Duration        float64                    `json:"duration,omitempty"`
+	SourceAudioRate float64                    `json:"sourceAudioBytesPerSecond,omitempty"`
+	TrackBytes      map[string]int64           `json:"trackBytes,omitempty"`
+	Media           *dto.PlaybackMedia         `json:"media,omitempty"`
+	Profiles        map[string]PrepareProgress `json:"profiles,omitempty"`
 }
 
 var ErrPlaybackUnavailable = errors.New("playback requires a completed video")
@@ -73,7 +78,13 @@ func (r *Service) Playback(file *dto.FileEntity) (Playback, error) {
 		return Playback{}, errors.Wrap(err, "get playback jobs")
 	}
 
-	result := Playback{PrepareProgress: statuses[""], Profiles: statuses}
+	key := file.Torrent.InfoHash.String() + "/" + file.PathHash
+	result := Playback{
+		PrepareProgress: statuses[""], Profiles: statuses,
+		SourceBytes: int64(file.Size), Duration: file.Meta.Duration, SourceAudioRate: file.Meta.AudioBytesPerSecond,
+		TrackBytes: r.storageUsage().tracks[key],
+	}
+
 	delete(statuses, "")
 
 	media, err := readPlaybackMedia(file)
@@ -185,5 +196,5 @@ func readVariantProgress(file *dto.FileEntity, variant string) (PrepareProgress,
 }
 
 func playbackDirectory(file *dto.FileEntity) string {
-	return filepath.Join(file.LocationInUnpack(), "playback-v1")
+	return filepath.Join(file.LocationInUnpack(), playbackFolder)
 }

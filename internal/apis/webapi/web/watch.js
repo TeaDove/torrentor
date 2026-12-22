@@ -1,3 +1,4 @@
+import { formatRate, mediaRates, requiredRate, trackNativeBuffer, transferMeter } from "./speeds.js";
 import { createHLS } from "./segments.js";
 import { prepareEstimate } from "./prepare.js";
 import { appURL, goToLogin } from "./paths.js";
@@ -11,6 +12,8 @@ const controls = document.getElementById("playback-tracks");
 const settingsButton = document.getElementById("playback-settings-button");
 const qualitySelect = document.getElementById("watch-quality");
 const soundSelect = document.getElementById("watch-sound");
+const diagnostics = document.getElementById("watch-debug");
+const debugButton = document.getElementById("watch-debug-button");
 const prepareTimes = document.getElementById("prepare-times");
 const audioSelect = document.getElementById("watch-audio");
 const subtitleSelect = document.getElementById("watch-subtitles");
@@ -41,6 +44,9 @@ let pendingStyleSave = Promise.resolve();
 let pendingDelaySave = Promise.resolve();
 let delayPreviewFrame = 0;
 let subtitleTimings = {};
+let transfer = transferMeter();
+let nativeTransfer = false;
+let speedTimer;
 let hlsLibrary;
 let playback;
 let activeQuality = { video: "", audio: "" };
@@ -106,17 +112,19 @@ function showSettingValue(setting, value) {
   summaryValue.title = value;
 }
 
-function positionPlaybackSettings() {
-  const anchor = settingsButton.getBoundingClientRect();
+function positionPlaybackSettings(panel = controls, button = settingsButton) {
+  const anchor = button.getBoundingClientRect();
   const gap = 8;
   const above = anchor.top - 2 * gap;
   const below = window.innerHeight - anchor.bottom - 2 * gap;
   const openAbove = above >= 250 || above >= below;
-  const right = document.documentElement.clientWidth - anchor.right;
-  controls.style.right = Math.max(gap, right) + "px";
-  controls.style.bottom = openAbove ? window.innerHeight - anchor.top + gap + "px" : "auto";
-  controls.style.top = openAbove ? "auto" : anchor.bottom + gap + "px";
-  controls.style.maxHeight = Math.max(0, openAbove ? above : below) + "px";
+  const width = document.documentElement.clientWidth;
+  const panelWidth = Math.min(parseFloat(getComputedStyle(document.documentElement).fontSize) * 21, width - gap * 2);
+  const right = Math.min(width - anchor.right, width - panelWidth - gap);
+  panel.style.right = Math.max(gap, right) + "px";
+  panel.style.bottom = openAbove ? window.innerHeight - anchor.top + gap + "px" : "auto";
+  panel.style.top = openAbove ? "auto" : anchor.bottom + gap + "px";
+  panel.style.maxHeight = Math.max(0, openAbove ? above : below) + "px";
 }
 
 function cueCorrection(time, points = []) {
@@ -245,6 +253,7 @@ function showPlayer(tracks, preferences) {
   settingsButton.hidden = false;
   soundSelect.disabled = !audio.length;
   tracksLoaded = true;
+  renderProfileOptions();
 }
 
 function previewSubtitleSize() {
@@ -280,7 +289,7 @@ function loadHLS() {
 }
 
 function startHLS(Hls, manifest, onError) {
-  const hls = createHLS(Hls, manifest);
+  const hls = createHLS(Hls, manifest, transfer.add);
   destroyPlayer = () => hls.destroy();
   setAudio = (id) => {
     const index = hls.audioTracks.findIndex((track) => track.url?.endsWith("/audio-" + id + ".m3u8"));
@@ -309,7 +318,11 @@ function startNativeHLS(manifest, tracks) {
 
   const selectCurrentAudio = () => setAudio(audioSelect.value);
   nativeAudio?.addEventListener("addtrack", selectCurrentAudio);
-  destroyPlayer = () => nativeAudio?.removeEventListener("addtrack", selectCurrentAudio);
+  const stopTracking = trackNativeBuffer(video, transfer);
+  destroyPlayer = () => {
+    stopTracking();
+    nativeAudio?.removeEventListener("addtrack", selectCurrentAudio);
+  };
   audioSelect.disabled = !nativeAudio || tracks.length < 2;
   video.src = manifest;
 }
@@ -326,30 +339,58 @@ function formatPrepareTime(ms) {
 }
 
 function showPreparation() {
-  const states = [["Original", playback], ["80%", playback?.profiles?.["80"]],
-    ["50%", playback?.profiles?.["50"]], ["Mono", playback?.profiles?.mono]];
-  const details = states.flatMap(([label, progress]) => {
+  const states = [["Original", playback], ["80% bitrate", playback?.profiles?.["80"]],
+    ["50% bitrate", playback?.profiles?.["50"]], ["Mono audio", playback?.profiles?.mono]];
+  const rows = states.flatMap(([label, progress]) => {
     if (!progress || progress.state === "idle") return [];
-    if (progress.state === "ready" && !progress.elapsedMillis) return [];
-    const state = progress.state === "ready" ? "prepared" : progress.state;
-    const estimate = prepareEstimate(progress.percent, progress.etaSeconds);
-    const time = estimate || (progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "");
-    const suffix = time ? " · " + time : "";
-    return [label + " " + state + suffix];
+    const key = document.createElement("dt");
+    key.textContent = label;
+    const value = document.createElement("dd");
+    value.textContent = progress.state === "ready"
+      ? progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "—"
+      : progress.state;
+    return [key, value];
   });
-  prepareTimes.hidden = !details.length;
-  prepareTimes.textContent = details.join(" / ");
+  prepareTimes.replaceChildren(...rows);
+  const message = document.getElementById("no-prepare-times");
+  message.textContent = "No preparation times available.";
+  message.hidden = rows.length > 0;
+}
+
+function rates(videoProfile, audioProfile) {
+  return mediaRates(playback, directMedia, videoProfile, audioProfile, audioSelect.value, video.duration);
+}
+
+function showTransferSpeed() {
+  const { total } = rates(activeQuality.video, activeQuality.audio);
+  const speed = nativeTransfer ? transfer.rate() * total : transfer.rate();
+  const approximate = nativeTransfer && speed > 0 ? "≈ " : "";
+  document.getElementById("watch-speed").textContent = approximate + formatRate(speed);
+  document.getElementById("watch-speed-note").textContent = nativeTransfer
+    ? "Last 5 s · estimated from the playback buffer" : "Last 5 s · video and audio combined";
 }
 
 function renderProfileOptions() {
-  const labels = { idle: "Enable in Prepare", queued: "Queued", preparing: "Preparing", failed: "Failed", blocked: "Blocked" };
-  for (const option of [...qualitySelect.options, ...soundSelect.options]) {
-    if (!option.value) continue;
-    const state = playback?.profiles?.[option.value]?.state ?? "idle";
-    const name = option.value === "mono" ? "Mono" : option.value + "% bitrate";
-    option.textContent = labels[state] ? name + " · " + labels[state] : name;
-    option.disabled = state === "idle" || state === "failed" || state === "blocked";
+  const labels = { idle: "Off", queued: "Queued", preparing: "Preparing", failed: "Failed", blocked: "Blocked" };
+  let inactive = false;
+  for (const select of [qualitySelect, soundSelect]) {
+    const sound = select === soundSelect;
+    for (const option of select.options) {
+      const key = option.value;
+      const state = key ? playback?.profiles?.[key]?.state ?? "idle" : "ready";
+      if (state === "idle") inactive = true;
+      const choice = sound ? rates(qualitySelect.value, key) : rates(key, soundSelect.value);
+      const name = !key ? "Original" : sound ? "Mono" : key + "%";
+      const speed = requiredRate(sound ? choice.audio : choice.total);
+      const estimate = !sound && choice.estimated && speed ? "≈ " : "";
+      const value = speed ? estimate + speed : sound && !key && directMedia && !qualitySelect.value ? "Included" : "";
+      option.textContent = [name, value, labels[state]].filter(Boolean).join(" · ");
+      option.disabled = state === "idle" || state === "failed" || state === "blocked";
+    }
   }
+  document.getElementById("quality-hint").textContent = "Includes 30% headroom." +
+    (inactive
+      ? " Enable more options in Prepare." : "");
 }
 
 async function loadPreparation() {
@@ -396,11 +437,14 @@ async function attachQuality(quality, onError = playbackError) {
   }
 
   destroyPlayer();
+  transfer = transferMeter();
+  nativeTransfer = direct || !Hls?.isSupported();
   destroyPlayer = () => {};
   setAudio = () => {};
 
   if (direct) {
     document.getElementById("audio-control").hidden = true;
+    destroyPlayer = trackNativeBuffer(video, transfer);
     video.src = directMedia;
     return;
   }
@@ -494,12 +538,14 @@ async function switchQuality(quality) {
 }
 
 function updateQualitySummary() {
+  renderProfileOptions();
   const videoLabel = activeQuality.video ? activeQuality.video + "% bitrate" : "Original";
   showSettingValue("quality", videoLabel + (activeQuality.audio ? " · Mono" : ""));
 }
 
 async function selectQuality() {
   const quality = { video: qualitySelect.value, audio: soundSelect.value };
+  renderProfileOptions();
   const revision = ++qualityRevision;
   const isCurrent = () => qualityRevision === revision;
 
@@ -527,6 +573,7 @@ async function selectQuality() {
     if (!isCurrent()) return;
     qualitySelect.value = activeQuality.video;
     soundSelect.value = activeQuality.audio;
+    renderProfileOptions();
     status(error.message, true);
   }
 }
@@ -547,7 +594,22 @@ function saveChoice() {
 
 function repositionPlaybackSettings() {
   if (controls.matches(":popover-open")) positionPlaybackSettings();
+  if (diagnostics.matches(":popover-open")) positionPlaybackSettings(diagnostics, debugButton);
 }
+
+diagnostics.addEventListener("beforetoggle", (event) => {
+  clearInterval(speedTimer);
+  if (event.newState !== "open") return;
+  positionPlaybackSettings(diagnostics, debugButton);
+  showTransferSpeed();
+  speedTimer = setInterval(showTransferSpeed, 500);
+  void loadPreparation().then(showTransferSpeed).catch(() => {
+    prepareTimes.replaceChildren();
+    const message = document.getElementById("no-prepare-times");
+    message.hidden = false;
+    message.textContent = "Could not load preparation times.";
+  });
+});
 
 controls.addEventListener("beforetoggle", (event) => {
   if (event.newState === "open") {
@@ -565,6 +627,7 @@ soundSelect.addEventListener("change", () => void selectQuality());
 audioSelect.addEventListener("change", () => {
   showSettingValue("audio", audioSelect.selectedOptions[0].text);
   setAudio(audioSelect.value);
+  renderProfileOptions();
   saveChoice();
 });
 subtitleSelect.addEventListener("change", () => {
@@ -588,6 +651,7 @@ video.addEventListener("error", () => {
   if (!video.dataset.switchingMedia) playbackError("Could not load the video.");
 });
 
+video.addEventListener("loadedmetadata", renderProfileOptions);
 renderProfileOptions();
 
 if (directMedia) {

@@ -31,6 +31,9 @@ var watchScript string
 //go:embed web/segments.js
 var segmentScript string
 
+//go:embed web/speeds.js
+var speedScript string
+
 //go:embed web/roomjoin.html
 var roomJoinHTML string
 
@@ -93,6 +96,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/prepare.js", serveWebScript(prepareScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
 	site.Get("/assets/segments.js", serveWebScript(segmentScript))
+	site.Get("/assets/speeds.js", serveWebScript(speedScript))
 	site.Get("/assets/roomjoin.js", serveWebScript(roomJoinScript))
 	site.Get("/assets/watchroom.js", serveWebScript(watchRoomScript))
 	site.Get("/assets/watchhistory.js", serveWebScript(watchHistoryScript))
