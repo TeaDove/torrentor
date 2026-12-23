@@ -38,6 +38,7 @@ class SegmentChannel {
         clearTimeout(timer);
         socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
         this.cancel = null;
+        if (data && socket.readyState === WebSocket.OPEN) socket.send("received");
         if (!data) socket.close();
         resolve(data ? { data, start, end: performance.now() } : null);
       };
@@ -79,7 +80,7 @@ function receiveSegment(finish, recordBytes) {
 
 export function createHLS(Hls, manifest, recordBytes = () => {}) {
   const directory = new URL(".", manifest).href;
-  const endpoint = new URL("../segments?chunks=1", directory);
+  const endpoint = new URL("../segments?chunks=1&fair=1", directory);
   endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
   const channels = Array.from({ length: parallelSegments }, () => new SegmentChannel(endpoint, recordBytes));
   const clear = () => channels.forEach((channel) => channel.clear());
