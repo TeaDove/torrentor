@@ -153,3 +153,24 @@ func TestEndMatchingRoomsNotifiesViewers(t *testing.T) {
 	require.Nil(t, store.get(currentRoom.id))
 	require.Same(t, otherRoom, store.get(otherRoom.id))
 }
+
+func TestRoomSpreadsSimultaneousJoins(t *testing.T) {
+	t.Parallel()
+
+	var room watchRoom
+
+	now := time.Now()
+
+	require.Zero(t, room.reserveJoin(now))
+	require.Equal(t, time.Second, room.reserveJoin(now.Add(200*time.Millisecond)))
+
+	require.Equal(t, 2200*time.Millisecond, room.reserveJoin(now.Add(200*time.Millisecond)))
+
+	for range roomConnectionLimit {
+		room.reserveJoin(now.Add(time.Second))
+	}
+
+	require.Equal(t, 7200*time.Millisecond, room.reserveJoin(now.Add(time.Second)))
+
+	require.Zero(t, room.reserveJoin(now.Add(10*time.Second)))
+}

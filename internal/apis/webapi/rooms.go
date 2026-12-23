@@ -7,6 +7,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"html"
+	"strconv"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
@@ -130,6 +132,7 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 		return fiber.ErrNotFound
 	}
 
+	c.Set("X-Playback-Delay-Ms", strconv.FormatInt(room.reserveJoin(time.Now()).Milliseconds(), 10))
 	c.Cookie(&fiber.Cookie{
 		Name:     r.roomCookieName(),
 		Value:    room.memberToken(r.roomOwner(c)),

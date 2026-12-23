@@ -41,6 +41,7 @@ type watchRoom struct {
 	changed     chan struct{}
 	state       roomPlayback
 	updated     time.Time
+	nextJoin    time.Time
 	closed      bool
 	viewers     map[string]int
 	connections int
@@ -232,4 +233,19 @@ func (r *watchRoom) disconnect(viewer string) {
 
 func validRoomPosition(position float64) bool {
 	return !math.IsNaN(position) && position >= 0 && position <= roomMaxPosition
+}
+
+func (r *watchRoom) reserveJoin(now time.Time) time.Duration {
+	const (
+		spacing = 1200 * time.Millisecond
+		maxWait = 6 * spacing
+	)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	delay := min(max(r.nextJoin.Sub(now), 0), maxWait)
+	r.nextJoin = now.Add(delay + spacing)
+
+	return delay
 }

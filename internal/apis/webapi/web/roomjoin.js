@@ -24,6 +24,11 @@ async function joinRoom() {
       return;
     }
     if (!response.ok) throw new Error("This invitation is invalid or has expired.");
+    const delay = Number(response.headers.get("X-Playback-Delay-Ms"));
+    if (Number.isFinite(delay) && delay > 0) {
+      status.textContent = "Joining room in " + Math.ceil(delay / 1000) + " s…";
+      await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 7200)));
+    }
     location.replace(location.pathname);
   } catch (error) {
     joining = false;
