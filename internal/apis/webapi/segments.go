@@ -42,6 +42,10 @@ func (r *Presentation) serveSegments(ctx context.Context, c fiber.Ctx, video roo
 	return websocket.New(func(conn *websocket.Conn) {
 		defer conn.Close()
 		conn.SetReadLimit(64)
+		r.segmentStats.opened.Add(1)
+		r.segmentStats.active.Add(1)
+
+		defer r.segmentStats.active.Add(-1)
 
 		for ctx.Err() == nil {
 			err := conn.SetReadDeadline(time.Now().Add(time.Minute))
@@ -61,8 +65,12 @@ func (r *Presentation) serveSegments(ctx context.Context, c fiber.Ctx, video roo
 				return
 			}
 
+			r.segmentStats.requests.Add(1)
+
 			path, ok := r.torrentorService.PlaybackAsset(video.hash, video.pathHash, profile, name)
-			if !ok || writeVideoSegment(conn, path, chunked) != nil {
+			if !ok || r.segmentStats.writeVideoSegment(conn, path, chunked) != nil {
+				r.segmentStats.failures.Add(1)
+
 				return
 			}
 		}
@@ -83,7 +91,7 @@ func videoSegment(request string) (string, string, bool) {
 	return profile, name, prefix && suffix && len(number) >= 6 && strings.Trim(number, "0123456789") == ""
 }
 
-func writeVideoSegment(conn *websocket.Conn, path string, chunked bool) error {
+func (s *segmentStats) writeVideoSegment(conn *websocket.Conn, path string, chunked bool) error {
 	const maxSegmentBytes = 16 << 20
 
 	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
@@ -108,7 +116,7 @@ func writeVideoSegment(conn *websocket.Conn, path string, chunked bool) error {
 	}
 
 	if chunked {
-		return writeSegmentChunks(conn, file, info.Size())
+		return s.writeSegmentChunks(conn, file, info.Size())
 	}
 
 	writer, err := conn.NextWriter(websocket.BinaryMessage)
@@ -116,7 +124,9 @@ func writeVideoSegment(conn *websocket.Conn, path string, chunked bool) error {
 		return errors.Wrap(err, "open segment writer")
 	}
 
-	_, err = io.CopyN(writer, file, info.Size())
+	written, err := io.CopyN(writer, file, info.Size())
+	s.bytes.Add(written)
+
 	if err != nil {
 		return errors.Wrap(err, "send HLS segment")
 	}
@@ -124,7 +134,7 @@ func writeVideoSegment(conn *websocket.Conn, path string, chunked bool) error {
 	return errors.Wrap(writer.Close(), "finish HLS segment")
 }
 
-func writeSegmentChunks(conn *websocket.Conn, file *os.File, size int64) error {
+func (s *segmentStats) writeSegmentChunks(conn *websocket.Conn, file *os.File, size int64) error {
 	err := conn.WriteMessage(websocket.TextMessage, strconv.AppendInt(nil, size, 10))
 	if err != nil {
 		return errors.Wrap(err, "send HLS segment length")
@@ -144,6 +154,7 @@ func writeSegmentChunks(conn *websocket.Conn, file *os.File, size int64) error {
 			return errors.Wrap(err, "send HLS segment chunk")
 		}
 
+		s.bytes.Add(int64(len(chunk)))
 		size -= int64(len(chunk))
 	}
 

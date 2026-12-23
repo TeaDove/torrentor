@@ -24,7 +24,7 @@ function player(t) {
       sockets.push(this);
     }
 
-    send(name) { sent.push(name); }
+    send(name) { this.segment = name; sent.push(name); }
     close() { this.readyState = 3; }
     complete(index) { this.onmessage({ data: Uint8Array.of(index).buffer }); }
   };
@@ -64,33 +64,63 @@ test("counts chunks on arrival and only delivers a complete segment", async (t) 
   load(0);
   sockets[0].onmessage({ data: "3" });
   sockets[0].onmessage({ data: Uint8Array.of(7, 8).buffer });
-  sockets[1].complete(4);
+  assert.equal(sockets.length, 1);
   await new Promise(setImmediate);
-  assert.deepEqual(received, [2, 1]);
+  assert.deepEqual(received, [2]);
   assert.deepEqual(delivered, []);
   sockets[0].complete(9);
   await new Promise(setImmediate);
-  assert.deepEqual(received, [2, 1, 1]);
+  assert.deepEqual(received, [2, 1]);
   assert.deepEqual(delivered, [7]);
 });
 
-test("four connections fetch ahead and deliver out-of-order results in playlist order", async (t) => {
+test("fast playback reuses one channel without extra requests", async (t) => {
   const { load, sockets, sent, delivered, media } = player(t);
-  load(0);
-  assert.equal(sockets.length, 4);
+  for (let i = 0; i < 5; i++) {
+    load(i);
+    sockets[0].complete(i);
+    await new Promise(setImmediate);
+  }
   assert.equal(sockets[0].endpoint, new URL("../segments?chunks=1", media).href.replace("https:", "wss:"));
-  assert.equal(new Set(sent).size, 4);
-  sockets[1].complete(1);
-  await Promise.resolve();
-  assert.deepEqual(delivered, []);
-  sockets[0].complete(0);
-  await Promise.resolve();
-  load(1);
-  await Promise.resolve();
-  assert.deepEqual(delivered, [0, 1]);
-  assert.equal(sockets.length, 4);
+  assert.equal(sockets.length, 1);
   assert.equal(sent.length, 5);
-  assert.equal(sent.at(-1), "50/segment-video-000004.m4s");
+  assert.deepEqual(delivered, [0, 1, 2, 3, 4]);
+});
+
+test("slow transfers open one more channel at a time and preserve order", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hls, load, sockets, sent, delivered } = player(t);
+  load(0);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(sockets.length, i + 1);
+    t.mock.timers.tick(2500);
+    assert.equal(sockets.length, i + 2);
+    sockets.find((socket) => socket.segment.endsWith("00000" + i + ".m4s")).complete(i);
+    await new Promise(setImmediate);
+    load(i + 1);
+  }
+  sockets.find((socket) => socket.segment.endsWith("000004.m4s")).complete(4);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [0, 1, 2]);
+  sockets.find((socket) => socket.segment.endsWith("000003.m4s")).complete(3);
+  await new Promise(setImmediate);
+  hls.media = { currentTime: 2, buffered: { length: 1, start: () => 0, end: () => 25 } };
+  load(4);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [0, 1, 2, 3, 4]);
+  assert.equal(sent.length, 7);
+  assert.equal(new Set(sent).size, 7);
+});
+
+test("a slow request with a healthy buffer does not expand the pool", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hls, load, sockets } = player(t);
+  hls.media = { currentTime: 90, buffered: { length: 1, start: () => 82, end: () => 114 } };
+  load(0);
+  t.mock.timers.tick(3000);
+  assert.equal(sockets.length, 1);
+  sockets[0].complete(0);
+  await new Promise(setImmediate);
 });
 
 test("seek and destroy discard pending transfers and stop at the end of the playlist", async (t) => {
@@ -100,11 +130,11 @@ test("seek and destroy discard pending transfers and stop at the end of the play
   first.abort();
   assert.ok(sockets.every((socket) => socket.readyState === 3));
   const last = load(9);
-  assert.equal(sent.length, 5);
+  assert.equal(sent.length, 2);
   assert.equal(sent.at(-1), "50/segment-video-000009.m4s");
   hls.destroy();
   last.destroy();
-  await Promise.resolve();
+  await new Promise(setImmediate);
   assert.deepEqual(delivered, []);
   assert.deepEqual(http, []);
   assert.ok(sockets.every((socket) => socket.readyState === 3));

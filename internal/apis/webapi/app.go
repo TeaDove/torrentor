@@ -23,6 +23,7 @@ type Presentation struct {
 	basePath         string
 	validator        *validator.Validate
 	rooms            roomStore
+	segmentStats     segmentStats
 	tvTemplate       *template.Template
 }
 
@@ -56,6 +57,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	site := app.Group(r.basePath)
 	r.registerWebRoutes(site)
 	r.registerRoomRoutes(ctx, site)
+	r.segmentStats.start(ctx)
 
 	api := site.Group("/api", r.requireMutationOrigin)
 	api.Post("/login", r.login)

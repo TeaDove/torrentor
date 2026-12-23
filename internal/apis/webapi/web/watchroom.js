@@ -22,7 +22,7 @@ export function setupWatchTogether(video) {
   if (!video.dataset.room) {
     if (!video.dataset.torrent) return;
 
-    video.addEventListener("loadedmetadata", () => { create.hidden = false; });
+    video.addEventListener("loadedmetadata", () => { create.hidden = Boolean(video.dataset.room); });
     create.addEventListener("click", async () => {
       create.disabled = true;
 
@@ -34,8 +34,15 @@ export function setupWatchTogether(video) {
         }));
 
         if (!response.ok) throw new Error("Could not create a room. Try again when the video is ready.");
-        const { path } = await response.json();
-        location.assign(appURL(path));
+        const { path, invitation } = await response.json();
+        if (!invitation) return location.assign(appURL(path));
+        history.replaceState(null, "", appURL(path));
+        video.pause();
+        video.autoplay = false;
+        video.dataset.room = path;
+        video.dataset.invitation = invitation;
+        create.hidden = true;
+        showRoom(video, panel, status);
       } catch (error) {
         const feedback = document.getElementById("watch-status");
         feedback.hidden = false;
@@ -46,6 +53,10 @@ export function setupWatchTogether(video) {
     return;
   }
 
+  showRoom(video, panel, status);
+}
+
+function showRoom(video, panel, status) {
   panel.hidden = false;
   const room = appURL(video.dataset.room);
   const copy = document.getElementById("watch-copy-invite");

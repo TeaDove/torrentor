@@ -71,7 +71,9 @@ func (r *Presentation) createRoom(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	return c.JSON(fiber.Map{"path": room.path()})
+	c.Set(fiber.HeaderCacheControl, noStore)
+
+	return c.JSON(fiber.Map{"path": room.path(), "invitation": room.invitation})
 }
 
 func (r *Presentation) confirmRoomSource(c fiber.Ctx, room *watchRoom) error {
