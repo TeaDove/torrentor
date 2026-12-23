@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"html/template"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -22,6 +23,7 @@ type Presentation struct {
 	basePath         string
 	validator        *validator.Validate
 	rooms            roomStore
+	tvTemplate       *template.Template
 }
 
 func NewPresentation(
@@ -37,6 +39,7 @@ func NewPresentation(
 		basePath:         basePath,
 		validator:        validator.New(validator.WithRequiredStructEnabled()),
 		rooms:            roomStore{rooms: make(map[string]*watchRoom)},
+		tvTemplate:       template.Must(template.New("tv").Parse(tvHTML)),
 	}
 }
 

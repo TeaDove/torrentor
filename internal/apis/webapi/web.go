@@ -80,12 +80,13 @@ var prepareScript string
 var pathsScript string
 
 func (r *Presentation) registerWebRoutes(site fiber.Router) {
-	index := r.serveHTML(indexHTML)
+	index := r.serveIndex()
 	site.Get("/", r.requirePage, index)
 	site.Get("/history", r.requirePage, index)
 	site.Get("/torrents/:infoHash", r.requirePage, index)
 	site.Get("/torrents/:infoHash/watch/:pathHash", r.requirePage, r.watchVideo)
-	site.Get("/login", r.serveHTML(loginHTML))
+	site.Get("/login", r.loginPage)
+	site.Post("/logout", r.requireMutationOrigin, r.logoutForm)
 
 	site.Get("/assets/torrentor.css", serveWebAsset("text/css; charset=utf-8", stylesheet))
 	site.Get("/assets/auth.css", serveWebAsset("text/css; charset=utf-8", authStyles))
@@ -105,10 +106,14 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/hls.LICENSE", serveWebAsset("text/plain; charset=utf-8", hlsLicense+"\n"+apacheLicense))
 }
 
-func (r *Presentation) serveHTML(document string) fiber.Handler {
-	document = r.renderHTML(document)
+func (r *Presentation) serveIndex() fiber.Handler {
+	document := r.renderHTML(indexHTML)
 
 	return func(c fiber.Ctx) error {
+		if tvClass(c) != "" {
+			return r.tvLibrary(c)
+		}
+
 		return sendHTML(c, document)
 	}
 }
@@ -122,6 +127,10 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 	err = validateWatchFile(file)
 	if err != nil {
 		return errors.WithStack(err)
+	}
+
+	if tvClass(c) != "" {
+		return r.showTV(c, tvView{File: file})
 	}
 
 	return r.sendWatchVideo(c, file, nil)

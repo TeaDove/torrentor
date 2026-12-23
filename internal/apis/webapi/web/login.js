@@ -26,13 +26,8 @@ form.addEventListener("submit", async (event) => {
     }
     if (!response.ok) throw new Error("Unable to sign in. Try again.");
 
-    const next = new URLSearchParams(location.search).get("next") ?? "";
-    const route = /^(?:history\/?|torrents\/[a-f0-9]{40}(?:\/watch\/[A-Za-z0-9_-]+={0,2})?\/?)$/i.test(next) ? next : "";
-    if (/^rooms\/[a-z0-9]+$/i.test(next)) {
-      location.replace(appURL(next) + location.hash);
-      return;
-    }
-    location.replace(appURL(route));
+    const next = fields.get("next") || "";
+    location.replace(appURL(next) + (next.startsWith("rooms/") ? location.hash : ""));
   } catch (error) {
     feedback.textContent = error.message || "Unable to sign in. Try again.";
     feedback.classList.add("error");
