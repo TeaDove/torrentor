@@ -8,8 +8,10 @@
   request for `dev-agent` and push the branch to update it.
 - After opening or updating the pull request, self-review the branch against its base using the review rules.
   Report findings and propose fixes. Keep the review itself read-only.
-- After completing changes on `dev-agent`, deploy a new version to the environment and verify that the service
-  is healthy.
+- After completing changes on `dev-agent`, deploy a new version to the environment.
+- Smoke-test every release in a browser on the deployed environment. Check the main flow and any changed UI.
+- Include screenshots from the deployed smoke test in the release report. Capture the changed screens and
+  interactions when a release changes the UI or UX.
 
 ## Request idempotency
 

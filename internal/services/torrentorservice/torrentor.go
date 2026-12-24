@@ -106,7 +106,9 @@ func (r *Service) registerResolvedTorrent(
 	return entity, nil
 }
 
-func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time) (*dto.TorrentEntity, error) {
+func (r *Service) startTorrent(
+	torrentObj *torrent.Torrent, createdAt time.Time,
+) (*dto.TorrentEntity, error) {
 	entity, err := r.makeTorrentMeta(torrentObj)
 	if err != nil {
 		return nil, errors.Wrap(err, "create torrent entity")
@@ -138,23 +140,38 @@ func (r *Service) startTorrent(torrentObj *torrent.Torrent, createdAt time.Time)
 }
 
 type ServiceStats struct {
-	StartedAt        time.Time `json:"startedAt"`
-	TorrentsCount    int       `json:"torrentsCount"`
-	FilesCount       int       `json:"filesCount"`
-	TotalSize        string    `json:"totalSize"`
-	DownloadsPaused  bool      `json:"downloadsPaused"`
-	UploadsPaused    bool      `json:"uploadsPaused"`
-	DownloadingCount int       `json:"downloadingCount"`
-	SeedingCount     int       `json:"seedingCount"`
-	DownloadRate     float64   `json:"downloadRate"`
-	UploadRate       float64   `json:"uploadRate"`
+	Storage          ServiceStorage   `json:"storage"`
+	Preparation      dto.PrepareStats `json:"preparation"`
+	StartedAt        time.Time        `json:"startedAt"`
+	TorrentsCount    int              `json:"torrentsCount"`
+	FilesCount       int              `json:"filesCount"`
+	TotalSize        string           `json:"totalSize"`
+	OriginalSize     string           `json:"originalSize"`
+	PreparedSize     string           `json:"preparedSize"`
+	FreeSize         string           `json:"freeSize,omitempty"`
+	DownloadsPaused  bool             `json:"downloadsPaused"`
+	UploadsPaused    bool             `json:"uploadsPaused"`
+	DownloadingCount int              `json:"downloadingCount"`
+	SeedingCount     int              `json:"seedingCount"`
+	DownloadRate     float64          `json:"downloadRate"`
+	UploadRate       float64          `json:"uploadRate"`
+}
+
+type ServiceStorage struct {
+	Original        convutils.Byte  `json:"original"`
+	Prepared        convutils.Byte  `json:"prepared"`
+	PreparedPending bool            `json:"preparedPending,omitempty"`
+	Available       *convutils.Byte `json:"available,omitempty"`
 }
 
 func (r *Service) makeTorrentStats() ServiceStats {
+	usage := r.storageUsage()
+
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
 
 	stats := ServiceStats{
+		Preparation:     r.prepareStatsLocked(nil),
 		StartedAt:       r.startedAt,
 		TorrentsCount:   len(r.hashToTorrent),
 		DownloadsPaused: r.controls.Paused,
@@ -167,7 +184,12 @@ func (r *Service) makeTorrentStats() ServiceStats {
 
 	for _, download := range r.hashToTorrent {
 		entity := download.entity
-		size += entity.Size
+		if entity.Completed {
+			size += entity.Size
+		} else {
+			size += convutils.Byte(max(0, entity.Progress.BytesDownloaded))
+		}
+
 		stats.FilesCount += len(entity.FilePathMap)
 
 		switch {
@@ -179,7 +201,16 @@ func (r *Service) makeTorrentStats() ServiceStats {
 		}
 	}
 
-	stats.TotalSize = size.String()
+	stats.OriginalSize = size.String()
+	stats.PreparedSize = usage.bytes.String()
+	stats.TotalSize = (size + usage.bytes).String()
+	stats.Storage = ServiceStorage{
+		Original: size, Prepared: usage.bytes, Available: usage.freeSize, PreparedPending: usage.measuredAt.IsZero(),
+	}
+
+	if usage.freeSize != nil {
+		stats.FreeSize = usage.freeSize.String()
+	}
 
 	return stats
 }

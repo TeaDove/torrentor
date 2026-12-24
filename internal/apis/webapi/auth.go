@@ -34,25 +34,45 @@ type sessionProfileKey struct{}
 func (r *Presentation) login(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, noStore)
 
+	contentType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
+	if err == nil && contentType == fiber.MIMEApplicationForm {
+		return r.loginForm(c)
+	}
+
 	request, err := readAuthJSON[loginRequest](c)
 	if err != nil {
 		return err
 	}
 
-	session, err := r.authService.Login(c.Context(), request.Nickname, request.Password, c.Cookies(r.sessionCookieName()))
+	profile, err := r.startSession(c, request)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(profile)
+}
+
+func (r *Presentation) startSession(c fiber.Ctx, request loginRequest) (authservice.Profile, error) {
+	session, err := r.authService.Login(
+		c.Context(), request.Nickname, request.Password, c.Cookies(r.sessionCookieName()),
+	)
 
 	switch {
 	case errors.Is(err, authservice.ErrInvalidCredentials):
-		return fiber.NewError(fiber.StatusUnauthorized, authservice.ErrInvalidCredentials.Error())
+		return authservice.Profile{}, fiber.NewError(
+			fiber.StatusUnauthorized,
+			authservice.ErrInvalidCredentials.Error(),
+		)
 	case errors.Is(err, authservice.ErrInvalidNickname):
-		return fiber.NewError(fiber.StatusBadRequest, authservice.ErrInvalidNickname.Error())
+		return authservice.Profile{}, fiber.NewError(fiber.StatusBadRequest, authservice.ErrInvalidNickname.Error())
 	case err != nil:
-		return authenticationFailure(c, err)
+		return authservice.Profile{}, authenticationFailure(c, err)
 	}
 
+	r.endSessionRooms(c)
 	r.setSessionCookie(c, session.Token, session.ExpiresAt, int(time.Until(session.ExpiresAt).Seconds()))
 
-	return c.JSON(session.Profile)
+	return session.Profile, nil
 }
 
 func (r *Presentation) logout(c fiber.Ctx) error {
@@ -63,6 +83,7 @@ func (r *Presentation) logout(c fiber.Ctx) error {
 		return authenticationFailure(c, err)
 	}
 
+	r.endSessionRooms(c)
 	r.setSessionCookie(c, "", time.Unix(1, 0), expiredCookieMaxAge)
 
 	return c.SendStatus(fiber.StatusNoContent)

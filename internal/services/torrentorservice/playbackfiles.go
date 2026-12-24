@@ -10,11 +10,16 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 )
 
 const sidecarLimit = 8 * 1024 * 1024
 
-func (r *Service) PlaybackAsset(hash metainfo.Hash, pathHash, name string) (string, bool) {
+func (r *Service) PlaybackAsset(hash metainfo.Hash, pathHash, profile, name string) (string, bool) {
+	if profile != "" && !validProfile(profile) {
+		return "", false
+	}
+
 	if !filepath.IsLocal(name) || name != filepath.Base(name) {
 		return "", false
 	}
@@ -28,20 +33,20 @@ func (r *Service) PlaybackAsset(hash metainfo.Hash, pathHash, name string) (stri
 	}
 
 	file, ok := download.entity.FileHashMap[pathHash]
-	if !ok || !file.IsMatroskaVideo() || !file.Completed {
+	if !ok || !file.IsVideo() || !file.Completed {
 		return "", false
 	}
 
 	switch filepath.Ext(name) {
 	case ".m3u8", ".m4s", ".mp4", ".vtt":
-		return filepath.Join(playbackDirectory(file), name), true
+		return filepath.Join(playbackDirectory(file), profile, name), true
 	default:
 		return "", false
 	}
 }
 
 func (r *Service) PlaybackSidecar(ctx context.Context, file *dto.FileEntity, pathHash string) ([]byte, error) {
-	if !file.IsMatroskaVideo() || !file.Completed {
+	if !file.IsVideo() || !file.Completed {
 		return nil, ErrPlaybackUnavailable
 	}
 
@@ -106,4 +111,37 @@ func matchingSidecars(video *dto.FileEntity) []dto.MediaTrack {
 	}
 
 	return tracks
+}
+
+func (r *Service) PlaybackMaster(hash metainfo.Hash, pathHash, video, audio string) ([]byte, error) {
+	if (video != "" && video != VideoReduced && video != VideoSaver) || (audio != "" && audio != AudioMono) {
+		return nil, ErrInvalidPlaybackProfile
+	}
+
+	torrent, ok := r.GetTorrentByInfoHash(hash)
+	if !ok {
+		return nil, ErrDownloadNotFound
+	}
+
+	file := torrent.FileHashMap[pathHash]
+	if file == nil {
+		return nil, ErrFileNotFound
+	}
+
+	playback, err := r.Playback(file)
+	if err != nil {
+		return nil, errors.Wrap(err, "get playback for HLS master")
+	}
+
+	if playback.State != PlaybackReady {
+		return nil, ErrPlaybackUnavailable
+	}
+
+	for _, variant := range []string{video, audio} {
+		if variant != "" && playback.Profiles[variant].State != PlaybackReady {
+			return nil, ErrPlaybackUnavailable
+		}
+	}
+
+	return ffmpegservice.MasterPlaylist(playbackDirectory(file), video, audio, playback.Media.Audio)
 }

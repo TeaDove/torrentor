@@ -33,7 +33,7 @@ func TestPreparePlaybackPreservesAlternateAudioAndSubtitles(t *testing.T) {
 	service, err := NewService(t.Context())
 	require.NoError(t, err)
 
-	media, err := service.PreparePlayback(t.Context(), source, directory)
+	media, err := service.PreparePlayback(t.Context(), source, directory, "matroska", nil)
 	require.NoError(t, err)
 	require.Len(t, media.Audio, 2)
 	require.Equal(t, "ja", media.Audio[0].Language)

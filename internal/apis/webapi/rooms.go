@@ -5,12 +5,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"html"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+	"strconv"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
@@ -22,26 +20,28 @@ const roomCookie = "torrentor_watch_room"
 
 type roomAccess struct {
 	room     *watchRoom
-	host     bool
 	nickname string
-	signedIn bool
 }
 
 type roomAccessKey struct{}
 
 func (r *Presentation) registerRoomRoutes(ctx context.Context, site fiber.Router) {
+	site.Get("/api/rooms", r.requireSession, r.listRooms)
 	site.Post("/api/rooms", r.requireMutationOrigin, r.requireSession, r.createRoom)
 	rooms := site.Group("/rooms", r.requireMutationOrigin)
-	rooms.Get("/:room", r.roomPage)
+	rooms.Get("/:room", r.requirePage, r.roomPage)
+	rooms.Use(r.requireSession)
 	rooms.Post("/:room/join", r.joinRoom)
 	rooms.Get("/:room/sync", r.roomAccess, func(c fiber.Ctx) error { return r.roomSocket(ctx, c) })
 	rooms.Get("/:room/access", r.roomAccess, func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
-	rooms.Put("/:room/state", r.requireSession, r.requireRoomHost, r.updateRoom)
-	rooms.Delete("/:room", r.requireSession, r.endRoom)
-	rooms.Get("/:room/file", r.roomAccess, sandboxFileResponse, r.roomFile)
-	rooms.Get("/:room/playback", r.roomAccess, r.roomPlayback)
-	rooms.Get("/:room/playback/media/:asset", r.roomAccess, sandboxFileResponse, r.roomPlaybackAsset)
-	rooms.Get("/:room/playback/subtitles/:subtitleHash", r.roomAccess, sandboxFileResponse, r.roomSubtitle)
+	rooms.Put("/:room/state", r.roomAccess, r.updateRoom)
+	rooms.Delete("/:room", r.endRoom)
+}
+
+func (r *Presentation) listRooms(c fiber.Ctx) error {
+	c.Set(fiber.HeaderCacheControl, noStore)
+
+	return c.JSON(r.rooms.active())
 }
 
 func (r *Presentation) createRoom(c fiber.Ctx) error {
@@ -70,27 +70,55 @@ func (r *Presentation) createRoom(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	room, err := r.rooms.create(r.roomOwner(c), video, request.Position)
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+
+	room, err := r.rooms.create(r.roomOwner(c), profile.Nickname, video, request.Position)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	return c.JSON(fiber.Map{"path": room.path()})
+	err = r.confirmRoomSource(c, room)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	c.Set(fiber.HeaderCacheControl, noStore)
+
+	return c.JSON(fiber.Map{"path": room.path(), "invitation": room.invitation})
+}
+
+func (r *Presentation) confirmRoomSource(c fiber.Ctx, room *watchRoom) error {
+	_, err := r.authService.SessionProfile(c.Context(), c.Cookies(r.sessionCookieName()))
+	if errors.Is(err, authservice.ErrInvalidSession) {
+		r.rooms.end(room)
+
+		return fiber.ErrUnauthorized
+	}
+
+	if err != nil {
+		r.rooms.end(room)
+
+		return authenticationFailure(c, err)
+	}
+
+	_, err = r.findRoomVideo(room.video)
+	if err != nil {
+		r.rooms.end(room)
+
+		return errors.WithStack(err)
+	}
+
+	return nil
 }
 
 func (r *Presentation) roomPage(c fiber.Ctx) error {
 	room := r.rooms.get(c.Params("room"))
 	if room == nil {
-		return fiber.ErrNotFound
+		return sendHTML(c.Status(fiber.StatusNotFound), r.renderHTML(roomJoinHTML, "{{join_path}}", ""))
 	}
 
-	access, err := r.getRoomAccess(c, room)
-	if err != nil {
-		return authenticationFailure(c, err)
-	}
-
-	if access.host || access.nickname != "" {
-		return r.watchRoomVideo(c, access)
+	if r.hasRoomAccess(c, room) {
+		return r.watchRoomVideo(c, room)
 	}
 
 	return sendHTML(c, r.renderHTML(roomJoinHTML, "{{join_path}}", html.EscapeString(room.path()+"/join")))
@@ -99,7 +127,6 @@ func (r *Presentation) roomPage(c fiber.Ctx) error {
 func (r *Presentation) joinRoom(c fiber.Ctx) error {
 	type joinRoomRequest struct {
 		Invitation string `json:"invitation"`
-		Nickname   string `json:"nickname"`
 	}
 
 	c.Set(fiber.HeaderCacheControl, noStore)
@@ -110,19 +137,14 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 	}
 
 	room := r.rooms.get(c.Params("room"))
-	if room == nil || subtle.ConstantTimeCompare([]byte(request.Invitation), []byte(room.invitation)) != 1 {
+	if room == nil || !room.canJoin(request.Invitation) {
 		return fiber.ErrNotFound
 	}
 
-	nickname := strings.TrimSpace(request.Nickname)
-	if nickname == "" || utf8.RuneCountInString(nickname) > 32 || strings.ContainsFunc(nickname, unicode.IsControl) {
-		return fiber.NewError(fiber.StatusBadRequest, "enter a nickname of up to 32 characters")
-	}
-
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(nickname))
+	c.Set("X-Playback-Delay-Ms", strconv.FormatInt(room.reserveJoin(time.Now()).Milliseconds(), 10))
 	c.Cookie(&fiber.Cookie{
 		Name:     r.roomCookieName(),
-		Value:    encoded + "." + room.signGuest(encoded),
+		Value:    room.memberToken(r.roomOwner(c)),
 		Path:     r.basePath + "/" + room.path(),
 		Expires:  room.expires,
 		HTTPOnly: true,
@@ -133,62 +155,31 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-func (r *Presentation) getRoomAccess(c fiber.Ctx, room *watchRoom) (roomAccess, error) {
-	access := roomAccess{room: room, nickname: room.guestName(c.Cookies(r.roomCookieName()))}
-	token := c.Cookies(r.sessionCookieName())
-
-	if token == "" || (access.nickname == "" && r.roomOwner(c) != room.owner) {
-		return access, nil
+func (r *watchRoom) canJoin(invitation string) bool {
+	if invitation == "" {
+		return r.active()
 	}
 
-	_, err := r.authService.SessionProfile(c.Context(), token)
-	if errors.Is(err, authservice.ErrInvalidSession) {
-		return access, nil
-	}
+	return subtle.ConstantTimeCompare([]byte(invitation), []byte(r.invitation)) == 1
+}
 
-	if err != nil {
-		return roomAccess{}, errors.WithStack(err)
-	}
-
-	access.signedIn = true
-	access.host = r.roomOwner(c) == room.owner
-
-	return access, nil
+func (r *Presentation) hasRoomAccess(c fiber.Ctx, room *watchRoom) bool {
+	session := r.roomOwner(c)
+	return room.owner == session || hmac.Equal([]byte(c.Cookies(r.roomCookieName())), []byte(room.memberToken(session)))
 }
 
 func (r *Presentation) roomAccess(c fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, noStore)
-
 	room := r.rooms.get(c.Params("room"))
 	if room == nil {
 		return fiber.ErrNotFound
 	}
 
-	access, err := r.getRoomAccess(c, room)
-	if err != nil {
-		return authenticationFailure(c, err)
-	}
-
-	if !access.host && access.nickname == "" {
+	if !r.hasRoomAccess(c, room) {
 		return fiber.ErrForbidden
 	}
 
-	fiber.Locals(c, roomAccessKey{}, access)
-
-	return c.Next()
-}
-
-func (r *Presentation) requireRoomHost(c fiber.Ctx) error {
-	room := r.rooms.get(c.Params("room"))
-	if room == nil {
-		return fiber.ErrNotFound
-	}
-
-	if room.owner != r.roomOwner(c) {
-		return fiber.ErrForbidden
-	}
-
-	fiber.Locals(c, roomAccessKey{}, roomAccess{room: room, host: true, signedIn: true})
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+	fiber.Locals(c, roomAccessKey{}, roomAccess{room: room, nickname: profile.Nickname})
 
 	return c.Next()
 }
@@ -199,7 +190,8 @@ func (*Presentation) updateRoom(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	if !validRoomPosition(state.Position) || state.Rate < 0.25 || state.Rate > 4 || state.Revision == 0 {
+	if !validRoomPosition(state.Position) || state.Rate < 0.25 || state.Rate > 4 || state.Revision == 0 ||
+		(state.Playing && state.Ended) {
 		return fiber.ErrBadRequest
 	}
 
@@ -216,7 +208,7 @@ func (*Presentation) updateRoom(c fiber.Ctx) error {
 func (r *Presentation) endRoom(c fiber.Ctx) error {
 	room := r.rooms.get(c.Params("room"))
 	if room != nil {
-		if room.owner != r.roomOwner(c) {
+		if !r.hasRoomAccess(c, room) {
 			return fiber.ErrForbidden
 		}
 
@@ -224,6 +216,15 @@ func (r *Presentation) endRoom(c fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (r *Presentation) endSessionRooms(c fiber.Ctx) {
+	if c.Cookies(r.sessionCookieName()) == "" {
+		return
+	}
+
+	owner := r.roomOwner(c)
+	r.rooms.endMatching(func(room *watchRoom) bool { return room.owner == owner })
 }
 
 func (r *Presentation) roomOwner(c fiber.Ctx) [sha256.Size]byte {
@@ -242,23 +243,9 @@ func (r *watchRoom) path() string {
 	return "rooms/" + r.id
 }
 
-func (r *watchRoom) signGuest(encoded string) string {
-	signer := hmac.New(sha256.New, []byte(r.guestKey))
-	signer.Write([]byte(encoded))
+func (r *watchRoom) memberToken(session [sha256.Size]byte) string {
+	signer := hmac.New(sha256.New, []byte(r.memberKey))
+	signer.Write(session[:])
 
 	return hex.EncodeToString(signer.Sum(nil))
-}
-
-func (r *watchRoom) guestName(cookie string) string {
-	encoded, signature, ok := strings.Cut(cookie, ".")
-	if !ok || !hmac.Equal([]byte(r.signGuest(encoded)), []byte(signature)) {
-		return ""
-	}
-
-	nickname, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil {
-		return ""
-	}
-
-	return string(nickname)
 }

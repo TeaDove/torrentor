@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" class="tv">
+<head>
+  <meta charset="utf-8">
+  <base href="{{.Base}}">
+  <title>Torrentor</title>
+  <link rel="stylesheet" href="assets/auth.css">
+</head>
+<body>
+  <header>
+    <form action="logout" method="post">
+      <span>{{.Nickname}}</span>
+      <button type="submit">Sign out</button>
+    </form>
+    <a class="brand" href="./">Torrentor</a>
+  </header>
+  <main>
+    {{if .File}}
+      <a href="torrents/{{.File.Torrent.InfoHash.String}}">← Torrent details</a>
+      <h1>{{.File.Name}}</h1>
+      <video controls autoplay preload="metadata">
+        {{if .File.PlaybackFormat}}
+          <source src="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}/playback/media/master.m3u8"
+                  type="application/vnd.apple.mpegurl">
+        {{end}}
+        <source src="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}">
+      </video>
+      <a class="tv-item" href="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}">Open original</a>
+    {{else if .Torrent}}
+      <a href="./">← All torrents</a>
+      <h1>{{.Torrent.Name}}</h1>
+      {{range .Torrent.FlatFiles}}
+        {{if and .IsVideo .Completed}}
+          <a class="tv-item" href="torrents/{{$.Torrent.InfoHash.String}}/watch/{{.PathHash}}">{{.Name}}</a>
+        {{else}}
+          <p class="tv-item">{{.Name}}{{if not .Completed}} · Downloading{{end}}</p>
+        {{end}}
+      {{else}}
+        <p>Waiting for files…</p>
+      {{end}}
+    {{else}}
+      <h1>Torrents</h1>
+      {{range .Torrents}}
+        <a class="tv-item" href="torrents/{{.InfoHash.String}}">{{or .Name .InfoHash.String}}</a>
+      {{else}}
+        <p>No torrents yet.</p>
+      {{end}}
+    {{end}}
+  </main>
+</body>
+</html>

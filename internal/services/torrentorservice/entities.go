@@ -3,6 +3,7 @@ package torrentorservice
 import (
 	"mime"
 	"path/filepath"
+	"strings"
 
 	"github.com/anacrolix/torrent"
 	"github.com/cockroachdb/errors"
@@ -42,11 +43,18 @@ func (r *Service) makeTorrentMeta(torrentObj *torrent.Torrent) (*dto.TorrentEnti
 		}
 
 		path := torrentFile.DisplayPath()
+		extension := filepath.Ext(path)
+		mimeType := mime.TypeByExtension(extension)
+
+		if strings.EqualFold(extension, ".avi") && !strings.HasPrefix(mimeType, "video/") {
+			mimeType = "video/x-msvideo"
+		}
+
 		file := &dto.FileEntity{
 			Name:      filepath.Base(path),
 			Path:      path,
 			PathHash:  hashutil.MD5Base64(path),
-			Mimetype:  mime.TypeByExtension(filepath.Ext(path)),
+			Mimetype:  mimeType,
 			Size:      convutils.Byte(torrentFile.Length()),
 			Completed: false,
 			Obj:       torrentFile,

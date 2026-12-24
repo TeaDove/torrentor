@@ -18,11 +18,16 @@ import (
 )
 
 const (
-	videoPlaylist   = "video.m3u8"
-	streamMapOption = "map"
+	videoPlaylist       = "video.m3u8"
+	streamMapOption     = "map"
+	hlsFormat           = "hls"
+	initSegmentOption   = "hls_fmp4_init_filename"
+	playbackPixelFormat = "yuv420p"
 )
 
-func (r *Service) PreparePlayback(ctx context.Context, source, directory string) (dto.PlaybackMedia, error) {
+func (r *Service) PreparePlayback(
+	ctx context.Context, source, directory, format string, report ProgressReporter,
+) (dto.PlaybackMedia, error) {
 	metadata, err := r.ExportMetadata(ctx, source)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "probe playback source")
@@ -33,7 +38,9 @@ func (r *Service) PreparePlayback(ctx context.Context, source, directory string)
 		return dto.PlaybackMedia{}, errors.New("video stream not found")
 	}
 
-	err = r.segmentPlayback(ctx, source, directory, *video, audio)
+	reportProgress := stageProgress(report, metadata.Duration, 0, 1)
+
+	err = r.segmentPlayback(ctx, source, directory, format, *video, audio, reportProgress)
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "segment playback streams")
 	}
@@ -54,7 +61,7 @@ func (r *Service) PreparePlayback(ctx context.Context, source, directory string)
 
 	return dto.PlaybackMedia{
 		Audio:     tracks,
-		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, subtitles),
+		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, format, subtitles),
 	}, nil
 }
 
@@ -82,9 +89,9 @@ func playbackStreams(streams []dto.Stream) (*dto.Stream, []dto.Stream, []dto.Str
 
 func (*Service) segmentPlayback(
 	ctx context.Context,
-	source, directory string,
+	source, directory, format string,
 	video dto.Stream,
-	audio []dto.Stream,
+	audio []dto.Stream, report func(float64, float64),
 ) error {
 	mapping := []string{inputStreamID(video)}
 	variants := make([]string, 0, len(audio)+1)
@@ -95,41 +102,38 @@ func (*Service) segmentPlayback(
 	}
 
 	videoVariant := "v:0,name:video"
-	options := ffmpeg.KwArgs{
-		"f": "hls", "hls_time": 4, "hls_playlist_type": "vod", "hls_segment_type": "fmp4",
-		"hls_fmp4_init_filename": "init-%v.mp4", "hls_segment_filename": "segment-%v-%06d.m4s",
-		streamMapOption: mapping,
-	}
+	options := hlsOptions("init-%v.mp4", "segment-%v-%06d.m4s", "4")
+	options[streamMapOption] = mapping
 
 	if len(audio) > 0 {
 		videoVariant += ",agroup:sound"
 
 		maps.Copy(options, ffmpeg.KwArgs{"c:a": "aac", "profile:a": "aac_low", "ac": 2, "b:a": "160k"})
 	} else {
-		options["hls_fmp4_init_filename"] = "init-video.mp4"
+		options[initSegmentOption] = "init-video.mp4"
 	}
 
 	variants = append(variants, videoVariant)
 	options["var_stream_map"] = strings.Join(variants, " ")
 
-	if video.CodecName == "h264" && video.PixelFormat == "yuv420p" {
+	if video.CodecName == "h264" && video.PixelFormat == playbackPixelFormat {
 		options["c:v"] = "copy"
 	} else {
 		maps.Copy(options, ffmpeg.KwArgs{
-			"c:v": "libx264", "pix_fmt": "yuv420p", "preset": "veryfast", "crf": 22, "threads:v": 2,
+			"c:v": "libx264", "pix_fmt": playbackPixelFormat, "preset": "veryfast", "crf": 22, "threads:v": 2,
 			"vf": "pad=ceil(iw/2)*2:ceil(ih/2)*2", "force_key_frames": "expr:gte(t,n_forced*4)",
 		})
 	}
 
-	stream := playbackInput(source).Output("%v.m3u8", options).
+	stream := playbackInput(source, format).Output("%v.m3u8", options).
 		GlobalArgs("-nostdin", "-v", "error", "-filter_threads", "2")
 
-	return runFFmpeg(ctx, directory, stream)
+	return runFFmpegProgress(ctx, directory, stream, report)
 }
 
 func (r *Service) exportPlaybackSubtitles(
 	ctx context.Context,
-	source, directory string,
+	source, directory, format string,
 	streams []dto.Stream,
 ) []dto.MediaTrack {
 	tracks := make([]dto.MediaTrack, 0, len(streams))
@@ -137,7 +141,7 @@ func (r *Service) exportPlaybackSubtitles(
 	for _, stream := range streams {
 		track := describeTrack(stream)
 		if track.Available {
-			output := playbackInput(source).Output(
+			output := playbackInput(source, format).Output(
 				"subtitle-"+track.ID+".vtt",
 				ffmpeg.KwArgs{streamMapOption: inputStreamID(stream), "c:s": "webvtt"},
 			).GlobalArgs("-nostdin", "-v", "error")
@@ -184,8 +188,20 @@ func inputStreamID(stream dto.Stream) string {
 	return "0:" + strconv.Itoa(stream.Index)
 }
 
-func playbackInput(source string) *ffmpeg.Stream {
-	return ffmpeg.Input(source, ffmpeg.KwArgs{"f": "matroska", "protocol_whitelist": "file,pipe"})
+func hlsOptions(initFilename, segmentFilename, duration string) ffmpeg.KwArgs {
+	return ffmpeg.KwArgs{
+		"f": hlsFormat, "hls_time": duration, "hls_playlist_type": "vod", "hls_segment_type": "fmp4",
+		initSegmentOption: initFilename, "hls_segment_filename": segmentFilename,
+	}
+}
+
+func playbackInput(source, format string) *ffmpeg.Stream {
+	options := ffmpeg.KwArgs{"protocol_whitelist": "file,pipe"}
+	if format != "" {
+		options["f"] = format
+	}
+
+	return ffmpeg.Input(source, options)
 }
 
 func (*Service) ConvertSidecar(ctx context.Context, source, format string) ([]byte, error) {

@@ -22,7 +22,7 @@ export function setupWatchTogether(video) {
   if (!video.dataset.room) {
     if (!video.dataset.torrent) return;
 
-    video.addEventListener("loadedmetadata", () => { create.hidden = false; });
+    video.addEventListener("loadedmetadata", () => { create.hidden = Boolean(video.dataset.room); });
     create.addEventListener("click", async () => {
       create.disabled = true;
 
@@ -34,46 +34,47 @@ export function setupWatchTogether(video) {
         }));
 
         if (!response.ok) throw new Error("Could not create a room. Try again when the video is ready.");
-        const { path } = await response.json();
-        location.assign(appURL(path));
+        const { path, invitation } = await response.json();
+        if (!invitation) return location.assign(appURL(path));
+        history.replaceState(null, "", appURL(path));
+        video.pause();
+        video.autoplay = false;
+        video.dataset.room = path;
+        video.dataset.invitation = invitation;
+        create.hidden = true;
+        showRoom(video, panel, status);
       } catch (error) {
-        panel.hidden = false;
-        status.textContent = error.message;
+        const feedback = document.getElementById("watch-status");
+        feedback.hidden = false;
+        feedback.textContent = error.message;
         create.disabled = false;
       }
     });
     return;
   }
 
-  panel.hidden = false;
-  const room = appURL(video.dataset.room);
-  const host = Boolean(video.dataset.invitation);
-  const join = document.getElementById("watch-join-playback");
-  const link = document.getElementById("watch-invite-url");
-  const copy = document.getElementById("watch-copy-invite");
-  const end = document.getElementById("watch-end-room");
-
-  if (host) setupHosting(room, video.dataset.invitation, link, copy, end, status);
-
-  synchronizeRoom({ video, status, join, host, room, link, copy, end });
+  showRoom(video, panel, status);
 }
 
-function setupHosting(room, invitation, link, copy, end, status) {
+function showRoom(video, panel, status) {
+  panel.hidden = false;
+  const room = appURL(video.dataset.room);
+  const copy = document.getElementById("watch-copy-invite");
+  const end = document.getElementById("watch-end-room");
   const invite = new URL(room, location.origin);
-  invite.hash = new URLSearchParams({ invite: invitation });
-  link.value = invite.href;
-  document.getElementById("watch-invite").hidden = false;
-  copy.hidden = false;
-  end.hidden = false;
+  invite.hash = new URLSearchParams({ invite: video.dataset.invitation });
+  if (location.hash) history.replaceState(null, "", location.pathname);
 
+  let resetCopy;
   copy.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(link.value);
+      await navigator.clipboard.writeText(invite.href);
       copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
     } catch {
-      link.select();
+      copy.textContent = "Copy failed";
     }
+    clearTimeout(resetCopy);
+    resetCopy = setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
   });
 
   end.addEventListener("click", async () => {
@@ -81,137 +82,149 @@ function setupHosting(room, invitation, link, copy, end, status) {
     try {
       const response = await roomRequest(room, { method: "DELETE" });
       if (!response.ok) throw new Error("Could not end the room. Try again.");
-      const video = document.querySelector("video");
       location.replace(appURL("torrents/" + video.dataset.torrent + "/watch/" + video.dataset.file));
     } catch (error) {
       status.textContent = error.message;
       end.disabled = false;
     }
   });
+
+  synchronizeRoom({ video, status, room, copy, end });
 }
 
-function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
-  const url = new URL(room + "/sync", location.origin);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+function updateParticipants(names) {
+  const list = document.getElementById("room-participants");
+  if (list.children.length === names.length &&
+      names.every((name, index) => list.children[index].textContent === name)) return;
+  document.getElementById("room-count").textContent = names.length;
+  list.replaceChildren(...names.map((name) => {
+    const item = document.createElement("li");
+    item.textContent = name;
+    return item;
+  }));
+}
+
+function synchronizeRoom({ video, status, room, copy, end }) {
   let socket;
   let snapshot;
   let receivedAt = 0;
   let revision = 0;
-  let joined = host;
-  let hostReady = false;
-  let ended = false;
+  let pending = 0;
+  let blocked = false;
+  let remoteSeek = false;
   let sending = Promise.resolve();
-  let reconnectDelay = 500;
-  let reconnectTimer;
-
-  if (host) video.controls = false;
+  video.controls = false;
 
   function applySnapshot() {
-    if (!snapshot || video.readyState === 0 || !joined || (host && hostReady)) return;
-
+    if (!snapshot || pending || video.dataset.switchingMedia || video.readyState === 0) return;
     const elapsed = snapshot.playing ? (performance.now() - receivedAt) / 1000 : 0;
-    const target = Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
-    const tolerance = snapshot.playing ? 0.6 : 0.15;
+    const target = snapshot.ended ? video.duration : Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
+    const tolerance = snapshot.ended ? 0 : snapshot.playing ? 0.75 : 0.15;
+    video.controls = true;
 
-    if (Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance && !video.seeking) {
+    if (!video.seeking && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance) {
+      remoteSeek = true;
       video.currentTime = target;
     }
-
     if (video.playbackRate !== snapshot.rate) video.playbackRate = snapshot.rate;
-    if (!snapshot.playing && !video.paused) video.pause();
-
-    if (host) {
-      hostReady = true;
-      video.controls = true;
-    }
-
-    if (snapshot.playing && video.paused && target < video.duration) {
+    if (!snapshot.playing) {
+      blocked = false;
+      if (!video.paused) video.pause();
+    } else if (video.paused && target < video.duration && !blocked) {
       void video.play().catch((error) => {
-        if (error.name === "NotAllowedError" && !host) {
-          joined = false;
-          join.hidden = false;
+        if (error.name === "NotAllowedError") {
+          blocked = true;
+          status.textContent = "Press play to join.";
         }
       });
     }
   }
 
   function publish(event) {
-    if (!hostReady || socket?.readyState !== WebSocket.OPEN) return;
+    if (event.type === "seeked" && remoteSeek) {
+      remoteSeek = false;
+      return;
+    }
+    if (!snapshot || video.dataset.switchingMedia || socket?.readyState !== WebSocket.OPEN) return;
+    if (event.type === "play") blocked = false;
+    if (!pending) {
+      if (event.type === "ratechange" && video.playbackRate === snapshot.rate) return;
+      if ((event.type === "play" || event.type === "pause") && video.paused === !snapshot.playing) return;
+    }
 
-    const playing = event !== "waiting" && !video.paused && !video.ended &&
-      (event === "playing" || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
-    const playback = { position: video.currentTime, playing, rate: video.playbackRate };
-
+    const playback = {
+      position: video.currentTime, playing: !video.paused && !video.ended, ended: video.ended, rate: video.playbackRate,
+    };
     const connection = socket;
+    pending++;
     sending = sending.then(async () => {
-      if (!hostReady || connection !== socket || socket.readyState !== WebSocket.OPEN) return;
-
+      if (connection !== socket || connection.readyState !== WebSocket.OPEN) return;
       const nextRevision = revision + 1;
-
       const response = await roomRequest(room + "/state",
         jsonRequest("PUT", { ...playback, revision: nextRevision }));
       if (!response.ok) throw new Error("Could not update the room.");
       revision = Math.max(revision, nextRevision);
-    }).catch(() => connection.close());
+    }).catch(() => connection.close()).finally(() => { pending--; });
   }
+
+  video.addEventListener("loadedmetadata", applySnapshot);
+  video.addEventListener("watch-source-changed", () => {
+    remoteSeek = false;
+    applySnapshot();
+  });
+  for (const event of ["play", "pause", "seeked", "ratechange"]) video.addEventListener(event, publish);
+
+  connectRoom({ room, status, copy, end }, (connection, state) => {
+    if (state.revision < revision) return;
+    if (!snapshot) document.dispatchEvent(new Event("room-presence"));
+    socket = connection;
+    snapshot = state;
+    receivedAt = performance.now();
+    revision = state.revision;
+    updateParticipants(state.viewers);
+    status.textContent = blocked && state.playing ? "Press play to join." : "";
+    applySnapshot();
+  }, () => {
+    snapshot = undefined;
+    document.dispatchEvent(new Event("room-presence"));
+    video.controls = false;
+    video.pause();
+  });
+}
+
+function connectRoom({ room, status, copy, end }, receive, disconnect) {
+  const url = new URL(room + "/sync", location.origin);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  let socket;
+  let ended = false;
+  let reconnectDelay = 500;
+  let reconnectTimer;
 
   function connect() {
     if (ended) return;
-
-    status.textContent = "Connecting to room…";
+    status.textContent = "Connecting…";
     socket = new WebSocket(url);
     socket.addEventListener("message", (event) => {
-      snapshot = JSON.parse(event.data);
-      receivedAt = performance.now();
-      revision = Math.max(revision, snapshot.revision);
       reconnectDelay = 500;
-      const message = host
-        ? (snapshot.viewers.length ? "Watching with " + snapshot.viewers.join(", ") : "Waiting for viewers…")
-        : "Playback is controlled by the host.";
-      if (status.textContent !== message) status.textContent = message;
-      if (!joined) join.hidden = false;
-      applySnapshot();
+      receive(socket, JSON.parse(event.data));
     });
 
     socket.addEventListener("close", async (event) => {
-      snapshot = undefined;
-      hostReady = false;
-      if (host) video.controls = false;
-      video.pause();
-
+      disconnect();
       if (ended) return;
       if (event.code === 1000 || await roomUnavailable(room)) {
         ended = true;
         status.textContent = "This room has ended or expired.";
-        join.hidden = true;
+        updateParticipants([]);
         copy.disabled = true;
-        link.disabled = true;
         end.disabled = true;
         return;
       }
 
-      status.textContent = event.code === 1013 ? "Room is full. Retrying…" : "Connection lost. Reconnecting…";
+      status.textContent = event.code === 1013 ? "Room full. Retrying…" : "Reconnecting…";
       reconnectTimer = setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 5000);
     });
-  }
-
-  join.addEventListener("click", () => {
-    joined = true;
-    join.hidden = true;
-    applySnapshot();
-  });
-
-  video.addEventListener("loadedmetadata", applySnapshot);
-
-  if (host) {
-    for (const event of ["playing", "pause", "ended", "seeked", "ratechange", "waiting"]) {
-      video.addEventListener(event, () => publish(event));
-    }
-  } else {
-    for (const event of ["canplay", "play", "pause", "seeked", "ratechange"]) {
-      video.addEventListener(event, applySnapshot);
-    }
   }
 
   window.addEventListener("pagehide", (event) => {
@@ -226,7 +239,7 @@ function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
 
 async function roomUnavailable(room) {
   try {
-    const response = await fetch(room + "/access");
+    const response = await roomRequest(room + "/access");
     return response.status === 403 || response.status === 404;
   } catch {
     return false;

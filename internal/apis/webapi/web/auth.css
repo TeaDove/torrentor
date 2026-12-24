@@ -86,3 +86,47 @@
   #account-avatar { display: none; }
   #account-nickname { max-width: 8ch; }
 }
+
+.tv, .tv body {
+  background: #1d2021;
+  color: #fbf1c7;
+  font: 22px/1.45 sans-serif;
+  margin: 0;
+}
+
+.tv header {
+  padding: 18px 5%;
+  background: #282828;
+  border-bottom: 1px solid #504945;
+}
+
+.tv header form { float: right; }
+.tv header .brand { display: inline-block; font-size: 28px; font-weight: bold; }
+.tv .brand-mark { display: none; }
+.tv main { display: block; width: 90%; margin: 30px auto; }
+.tv h1 { font-size: 32px; margin: 18px 0; word-wrap: break-word; }
+.tv a { color: #fabd2f; }
+.tv video { display: block; width: 100%; max-height: 65vh; background: black; }
+
+.tv .tv-item, .tv button, .tv input {
+  display: block;
+  background: #32302f;
+  color: #fbf1c7;
+  border: 1px solid #665c54;
+  border-radius: 8px;
+  padding: 14px 18px;
+  margin: 12px 0;
+  font: inherit;
+  text-decoration: none;
+  word-wrap: break-word;
+}
+
+.tv p.tv-item { color: #bdae93; }
+.tv header button { display: inline-block; padding: 4px 14px; margin: 0 0 0 12px; }
+.tv .login-panel { background: #282828; padding: 24px; width: 440px; max-width: 90%; margin: auto; }
+.tv .auth-form, .tv .auth-field { display: block; }
+.tv .auth-form button, .tv input { width: 100%; box-sizing: border-box; }
+.tv .auth-form button { color: #1d2021; background: #fabd2f; font-weight: bold; }
+.tv .feedback.error { color: #fb806d; }
+.tv a:focus, .tv button:focus, .tv input:focus, .tv video:focus { outline: 4px solid #fabd2f; }
+.tv a.tv-item:hover, .tv a.tv-item:focus { background: #504945; }

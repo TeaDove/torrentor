@@ -19,14 +19,24 @@ type activeDownload struct {
 	stop   func()
 	done   <-chan struct{}
 
-	playback     map[string]*playbackJob
-	archives     int
-	removing     bool
-	prioritizing bool
-	sampledAt    time.Time
+	playback      map[string]*playbackJob
+	playbackPlans map[string]map[string]PlaybackState
+	playbackRates map[string]float64
+	archives      int
+	removing      bool
+	prioritizing  bool
+	sampledAt     time.Time
 }
 
 func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
+	return r.torrentSnapshot(infoHash, false)
+}
+
+func (r *Service) GetTorrentDetails(infoHash metainfo.Hash) (*dto.TorrentEntity, bool) {
+	return r.torrentSnapshot(infoHash, true)
+}
+
+func (r *Service) torrentSnapshot(infoHash metainfo.Hash, includePreparation bool) (*dto.TorrentEntity, bool) {
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
 
@@ -35,7 +45,20 @@ func (r *Service) GetTorrentByInfoHash(infoHash metainfo.Hash) (*dto.TorrentEnti
 		return nil, false
 	}
 
-	return snapshotTorrent(download.entity), true
+	snapshot := snapshotTorrent(download.entity)
+	snapshot.Prepare = r.controls.Torrents[infoHash.String()].Prepare
+
+	if includePreparation {
+		snapshot.Preparation = r.prepareStatsLocked(download)
+	}
+
+	if len(download.playback) > 0 {
+		for _, file := range snapshot.FileHashMap {
+			annotatePreparation(download, file)
+		}
+	}
+
+	return snapshot, true
 }
 
 func (r *Service) ListOpenTorrents() []*dto.TorrentEntity {
@@ -176,6 +199,8 @@ func (r *Service) removeTorrentData(infoHash metainfo.Hash) error {
 	if err != nil {
 		return errors.Wrap(err, "remove unpacked files")
 	}
+
+	r.invalidatePreparedSize()
 
 	err = os.Remove(r.metadataPath(infoHash))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

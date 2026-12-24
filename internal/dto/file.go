@@ -19,13 +19,18 @@ type FileEntity struct {
 	Path     string `json:"path"`
 	PathHash string `json:"pathHash"`
 
-	Mimetype string         `json:"mimetype,omitempty"`
-	Size     convutils.Byte `json:"size"`
+	Mimetype     string         `json:"mimetype,omitempty"`
+	Size         convutils.Byte `json:"size"`
+	PreparedSize convutils.Byte `json:"preparedSize"`
 
 	Completed bool             `json:"completed"`
 	Progress  DownloadProgress `json:"progress"`
 	Priority  bool             `json:"priority"`
 	Queued    bool             `json:"queued"`
+
+	PreparePercent    *int   `json:"preparePercent,omitempty"`
+	PrepareETASeconds *int64 `json:"prepareETASeconds,omitempty"`
+	Preparation       string `json:"preparation,omitempty"`
 
 	Meta    Metadata       `json:"meta,omitempty"`
 	Obj     *torrent.File  `json:"-"`

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
 
 	"github.com/teadove/torrentor/internal/dto"
@@ -99,14 +98,12 @@ func (r *Service) markFileReady(ctx context.Context, file *dto.FileEntity) {
 	r.hashToTorrentMu.Lock()
 	file.Meta = metadata
 	file.Completed = true
+	download := r.hashToTorrent[file.Torrent.InfoHash]
+
+	if download != nil {
+		r.reconcilePlaybackLocked(download, file)
+		download.seedPlaybackRates(ctx, file)
+	}
+
 	r.hashToTorrentMu.Unlock()
-
-	if !file.IsMatroskaVideo() {
-		return
-	}
-
-	err := r.ensurePlayback(ctx, file, false)
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrDownloadNotFound) {
-		zerolog.Ctx(ctx).Error().Err(err).Object("file", file).Msg("playback.queue.failed")
-	}
 }

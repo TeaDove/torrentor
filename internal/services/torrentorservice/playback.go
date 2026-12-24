@@ -3,18 +3,21 @@ package torrentorservice
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/rs/zerolog"
 
 	"github.com/teadove/torrentor/internal/dto"
+	"github.com/teadove/torrentor/internal/services/ffmpegservice"
 )
 
 const (
+	playbackFolder      = "playback-v1"
 	playbackManifest    = "tracks.json"
+	variantManifest     = "prepared.json"
 	playbackTimeout     = 2 * time.Hour
 	playbackParallelism = 2
 )
@@ -25,234 +28,173 @@ const (
 	PlaybackIdle      PlaybackState = "idle"
 	PlaybackQueued    PlaybackState = "queued"
 	PlaybackPreparing PlaybackState = "preparing"
+	PlaybackBlocked   PlaybackState = "blocked"
 	PlaybackReady     PlaybackState = "ready"
 	PlaybackFailed    PlaybackState = "failed"
 )
 
+const (
+	VideoReduced = "80"
+	VideoSaver   = "50"
+	AudioMono    = "mono"
+)
+
 type playbackJob struct {
-	cancel  context.CancelFunc
-	done    chan struct{}
-	started bool
-	failed  bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	queuedAt  time.Time
+	startedAt time.Time
+	progress  ffmpegservice.EncodeProgress
+	timing    playbackTiming
+	failed    bool
+}
+
+type PrepareProgress struct {
+	State      PlaybackState `json:"state"`
+	Percent    *int          `json:"percent,omitempty"`
+	ETASeconds *int64        `json:"etaSeconds,omitempty"`
+	Elapsed    int64         `json:"elapsedMillis,omitempty"`
 }
 
 type Playback struct {
-	State PlaybackState      `json:"state"`
-	Media *dto.PlaybackMedia `json:"media,omitempty"`
+	PrepareProgress
+	SourceBytes     int64                      `json:"sourceBytes"`
+	Duration        float64                    `json:"duration,omitempty"`
+	SourceAudioRate float64                    `json:"sourceAudioBytesPerSecond,omitempty"`
+	TrackBytes      map[string]int64           `json:"trackBytes,omitempty"`
+	Media           *dto.PlaybackMedia         `json:"media,omitempty"`
+	Profiles        map[string]PrepareProgress `json:"profiles,omitempty"`
 }
 
-var ErrPlaybackUnavailable = errors.New("playback requires a completed MKV video")
+var ErrPlaybackUnavailable = errors.New("playback requires a completed video")
 
 func (r *Service) Playback(file *dto.FileEntity) (Playback, error) {
-	if !file.IsMatroskaVideo() || !file.Completed {
+	if !file.IsVideo() || !file.Completed {
 		return Playback{}, ErrPlaybackUnavailable
 	}
 
-	state, err := r.currentPlaybackState(file)
+	statuses, err := r.playbackStatuses(file)
 	if err != nil {
-		return Playback{}, errors.Wrap(err, "get playback job")
+		return Playback{}, errors.Wrap(err, "get playback jobs")
 	}
 
-	content, err := os.ReadFile(filepath.Join(playbackDirectory(file), playbackManifest))
-	if err == nil {
-		var media dto.PlaybackMedia
+	key := file.Torrent.InfoHash.String() + "/" + file.PathHash
+	result := Playback{
+		PrepareProgress: statuses[""], Profiles: statuses,
+		SourceBytes: int64(file.Size), Duration: file.Meta.Duration, SourceAudioRate: file.Meta.AudioBytesPerSecond,
+		TrackBytes: r.storageUsage().tracks[key],
+	}
 
-		err = json.Unmarshal(content, &media)
-		if err != nil {
-			return Playback{}, errors.Wrap(err, "parse playback metadata")
+	delete(statuses, "")
+
+	media, err := readPlaybackMedia(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return result, nil
+	}
+
+	if err != nil {
+		return Playback{}, errors.Wrap(err, "read original playback")
+	}
+
+	media.Subtitles = append(media.Subtitles, matchingSidecars(file)...)
+	result.Media = &media
+	result.PrepareProgress = PrepareProgress{State: PlaybackReady, Elapsed: media.PrepareMillis}
+
+	for variant := range statuses {
+		if variant == AudioMono && len(media.Audio) == 0 {
+			statuses[variant] = PrepareProgress{State: PlaybackIdle}
+
+			continue
 		}
 
-		media.Subtitles = append(media.Subtitles, matchingSidecars(file)...)
+		ready, err := readVariantProgress(file, variant)
+		if err == nil {
+			statuses[variant] = ready
 
-		return Playback{State: PlaybackReady, Media: &media}, nil
+			continue
+		}
+
+		if !errors.Is(err, os.ErrNotExist) {
+			return Playback{}, errors.Wrap(err, "read playback profile")
+		}
 	}
 
-	if !errors.Is(err, os.ErrNotExist) {
-		return Playback{}, errors.Wrap(err, "read playback metadata")
-	}
-
-	return Playback{State: state}, nil
+	return result, nil
 }
 
-func (r *Service) currentPlaybackState(file *dto.FileEntity) (PlaybackState, error) {
+func (r *Service) playbackStatuses(file *dto.FileEntity) (map[string]PrepareProgress, error) {
 	r.hashToTorrentMu.RLock()
 	defer r.hashToTorrentMu.RUnlock()
 
 	download := r.hashToTorrent[file.Torrent.InfoHash]
 	if download == nil || download.removing {
-		return "", ErrDownloadNotFound
+		return nil, ErrDownloadNotFound
 	}
 
-	job := download.playback[file.PathHash]
-	if job == nil {
-		return PlaybackIdle, nil
-	}
+	plan := download.playbackPlans[file.PathHash]
+	statuses := make(map[string]PrepareProgress, 4)
 
-	if job.failed {
-		return PlaybackFailed, nil
-	}
-
-	if job.started {
-		return PlaybackPreparing, nil
-	}
-
-	return PlaybackQueued, nil
-}
-
-func (r *Service) StartPlayback(ctx context.Context, file *dto.FileEntity, retry bool) (Playback, error) {
-	err := r.ensurePlayback(ctx, file, retry)
-	if err != nil {
-		return Playback{}, errors.Wrap(err, "schedule playback")
-	}
-
-	return r.Playback(file)
-}
-
-func (r *Service) ensurePlayback(ctx context.Context, file *dto.FileEntity, retry bool) error {
-	if !file.IsMatroskaVideo() || !file.Completed {
-		return ErrPlaybackUnavailable
-	}
-
-	release, err := r.beginTorrentOperation(ctx, file.Torrent.InfoHash)
-	if err != nil {
-		return errors.Wrap(err, "start playback operation")
-	}
-
-	defer release()
-
-	state, err := r.currentPlaybackState(file)
-	if err != nil {
-		return errors.Wrap(err, "get playback job")
-	}
-
-	if state != PlaybackIdle && (!retry || state != PlaybackFailed) {
-		return nil
-	}
-
-	_, err = os.Stat(filepath.Join(playbackDirectory(file), playbackManifest))
-	if err == nil {
-		return nil
-	}
-
-	if !errors.Is(err, os.ErrNotExist) {
-		return errors.Wrap(err, "check playback metadata")
-	}
-
-	r.hashToTorrentMu.Lock()
-	defer r.hashToTorrentMu.Unlock()
-
-	download := r.hashToTorrent[file.Torrent.InfoHash]
-	if download.playback == nil {
-		download.playback = make(map[string]*playbackJob)
-	}
-
-	jobContext, cancel := context.WithCancel(r.monitorContext)
-	job := &playbackJob{cancel: cancel, done: make(chan struct{})}
-	download.playback[file.PathHash] = job
-
-	r.pendingOps.Go(func() { r.runPlaybackJob(jobContext, download, file, job) })
-
-	return nil
-}
-
-func (r *Service) runPlaybackJob(
-	ctx context.Context,
-	download *activeDownload,
-	file *dto.FileEntity,
-	job *playbackJob,
-) {
-	defer job.cancel()
-	defer close(job.done)
-
-	err := r.preparePlayback(ctx, file, job)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		zerolog.Ctx(ctx).Error().Err(err).Object("file", file).Msg("playback.prepare.failed")
-	}
-
-	r.hashToTorrentMu.Lock()
-	defer r.hashToTorrentMu.Unlock()
-
-	if download.removing {
-		return
-	}
-
-	if err != nil {
-		job.failed = true
-
-		return
-	}
-
-	delete(download.playback, file.PathHash)
-}
-
-func (r *Service) preparePlayback(ctx context.Context, file *dto.FileEntity, job *playbackJob) error {
-	select {
-	case r.playbackSlot <- struct{}{}:
-		defer func() { <-r.playbackSlot }()
-	case <-ctx.Done():
-		return errors.Wrap(ctx.Err(), "wait for playback worker")
-	}
-
-	err := ctx.Err()
-	if err != nil {
-		return errors.Wrap(err, "start playback worker")
-	}
-
-	r.hashToTorrentMu.Lock()
-	job.started = true
-	r.hashToTorrentMu.Unlock()
-
-	ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
-	defer cancel()
-
-	destination := playbackDirectory(file)
-	partial := destination + ".partial"
-
-	err = os.RemoveAll(partial)
-	if err != nil {
-		return errors.Wrap(err, "clear incomplete playback cache")
-	}
-
-	err = os.MkdirAll(partial, 0o700)
-	if err != nil {
-		return errors.Wrap(err, "create playback cache")
-	}
-
-	defer func() {
-		cleanupErr := os.RemoveAll(partial)
-		if cleanupErr != nil {
-			zerolog.Ctx(ctx).Error().Err(cleanupErr).Msg("playback.cleanup.failed")
+	for _, variant := range playbackProfiles() {
+		progress := jobProgress(download.playback[playbackKey(file, variant)])
+		if progress.State == PlaybackIdle && plan[variant] != "" {
+			progress.State = plan[variant]
 		}
-	}()
 
-	source, err := filepath.Abs(file.Location())
-	if err != nil {
-		return errors.Wrap(err, "resolve playback source")
+		statuses[variant] = progress
 	}
 
-	media, err := r.ffmpegService.PreparePlayback(ctx, source, partial)
+	return statuses, nil
+}
+
+func jobProgress(job *playbackJob) PrepareProgress {
+	switch {
+	case job == nil:
+		return PrepareProgress{State: PlaybackIdle}
+	case job.failed:
+		return PrepareProgress{State: PlaybackFailed}
+	case job.startedAt.IsZero():
+		return PrepareProgress{State: PlaybackQueued}
+	default:
+		progress := PrepareProgress{State: PlaybackPreparing, Elapsed: time.Since(job.startedAt).Milliseconds()}
+		if job.progress.Total > 0 {
+			progress.Percent = new(min(99, int(100*job.progress.Processed/job.progress.Total)))
+
+			remaining := job.remaining(time.Now())
+			if remaining > 0 {
+				progress.ETASeconds = new(max(1, int64(math.Ceil(remaining))))
+			}
+		}
+
+		return progress
+	}
+}
+
+func readPlaybackMedia(file *dto.FileEntity) (dto.PlaybackMedia, error) {
+	var media dto.PlaybackMedia
+
+	content, err := os.ReadFile(filepath.Join(playbackDirectory(file), playbackManifest))
 	if err != nil {
-		return errors.Wrap(err, "prepare playback tracks")
+		return media, errors.Wrap(err, "read playback metadata")
 	}
 
-	content, err := json.Marshal(media)
+	err = json.Unmarshal(content, &media)
+
+	return media, errors.Wrap(err, "parse playback metadata")
+}
+
+func readVariantProgress(file *dto.FileEntity, variant string) (PrepareProgress, error) {
+	var progress PrepareProgress
+
+	content, err := os.ReadFile(filepath.Join(playbackDirectory(file), variant, variantManifest))
 	if err != nil {
-		return errors.Wrap(err, "encode playback metadata")
+		return progress, errors.Wrap(err, "read profile metadata")
 	}
 
-	err = os.WriteFile(filepath.Join(partial, playbackManifest), content, 0o600)
-	if err != nil {
-		return errors.Wrap(err, "write playback metadata")
-	}
+	err = json.Unmarshal(content, &progress)
 
-	err = os.Rename(partial, destination)
-	if err != nil {
-		return errors.Wrap(err, "publish playback cache")
-	}
-
-	return nil
+	return progress, errors.Wrap(err, "parse profile metadata")
 }
 
 func playbackDirectory(file *dto.FileEntity) string {
-	return filepath.Join(file.LocationInUnpack(), "playback-v1")
+	return filepath.Join(file.LocationInUnpack(), playbackFolder)
 }
