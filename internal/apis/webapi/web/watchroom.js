@@ -176,6 +176,7 @@ function synchronizeRoom({ video, status, room, copy, end }) {
 
   connectRoom({ room, status, copy, end }, (connection, state) => {
     if (state.revision < revision) return;
+    if (!snapshot) document.dispatchEvent(new Event("room-presence"));
     socket = connection;
     snapshot = state;
     receivedAt = performance.now();
@@ -185,6 +186,7 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     applySnapshot();
   }, () => {
     snapshot = undefined;
+    document.dispatchEvent(new Event("room-presence"));
     video.controls = false;
     video.pause();
   });

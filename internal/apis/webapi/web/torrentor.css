@@ -101,13 +101,15 @@ h2 {
 }
 
 .site-nav {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
 }
 
-.site-nav a {
+.site-nav a,
+#room-picker summary {
   padding: 0.45rem 0.65rem;
   color: var(--muted);
   border-radius: 0.5rem;
@@ -115,10 +117,63 @@ h2 {
   text-decoration: none;
 }
 
-.site-nav a:is(:hover, [aria-current]) {
+.site-nav a:is(:hover, [aria-current]),
+#room-picker:is([open], :hover) summary {
   color: var(--accent);
   background: var(--accent-soft);
 }
+
+#room-picker summary {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+#room-picker summary::-webkit-details-marker { display: none; }
+
+#room-picker summary::after {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid currentColor;
+  border-width: 0 0.12rem 0.12rem 0;
+  transform: translateY(-0.1rem) rotate(45deg);
+}
+
+#room-picker[open] summary::after { transform: translateY(0.1rem) rotate(225deg); }
+
+#room-list {
+  position: absolute;
+  z-index: 9;
+  inset-block-start: calc(100% + 0.45rem);
+  inset-inline-end: 0;
+  width: min(18rem, 100%);
+  max-height: min(22rem, 60vh);
+  overflow: auto;
+  padding: 0.35rem;
+}
+
+#room-list a {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding-block: 0.65rem;
+  color: var(--ink);
+}
+
+#room-list a::before {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+#room-list bdi { overflow-wrap: anywhere; }
+#room-list span { margin-inline-start: auto; font: 0.875rem monospace; color: var(--muted); }
 
 .brand {
   display: inline-flex;
@@ -900,9 +955,19 @@ dialog::backdrop { background: #0c1713a0; }
   .file-table col:nth-child(5) { width: 26%; }
 }
 
+@media (min-width: 42rem) and (max-width: 58rem) {
+  .site-toolbar:has(#room-picker:not([hidden])) { flex-wrap: wrap; }
+  .site-nav:has(#room-picker:not([hidden])) { flex-basis: 100%; order: 1; }
+  #room-list { inset-inline: 0 auto; }
+}
+
 @media (max-width: 41.99rem) {
   .site-toolbar { flex-wrap: wrap; }
   .site-nav { flex-basis: 100%; order: 1; }
+  #room-list { inset-inline: 0 auto; }
+
+  .site-nav { gap: 0.1rem; font-size: 0.9rem; }
+  .site-nav > a, #room-picker summary { padding-inline: 0.45rem; }
 
   :is(.torrent-table, .file-table, .history-table) { font-size: 0.8125rem; }
   .torrent-table .badge { padding-inline: 0.3rem; }

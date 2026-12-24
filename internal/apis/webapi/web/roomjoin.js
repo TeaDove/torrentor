@@ -6,8 +6,8 @@ let joining = false;
 async function joinRoom() {
   if (joining) return;
   const invitation = new URLSearchParams(location.hash.slice(1)).get("invite");
-  if (!invitation) {
-    status.textContent = "Open a valid invitation to join this room.";
+  if (!status.dataset.join) {
+    status.textContent = "This room has ended or expired.";
     return;
   }
 
@@ -17,13 +17,15 @@ async function joinRoom() {
     const response = await fetch(appURL(status.dataset.join), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invitation }),
+      body: JSON.stringify(invitation ? { invitation } : {}),
     });
     if (response.status === 401) {
       location.reload();
       return;
     }
-    if (!response.ok) throw new Error("This invitation is invalid or has expired.");
+    if (!response.ok) {
+      throw new Error(invitation ? "This invitation is invalid or has expired." : "This room is no longer active.");
+    }
     const delay = Number(response.headers.get("X-Playback-Delay-Ms"));
     if (Number.isFinite(delay) && delay > 0) {
       status.textContent = "Joining room in " + Math.ceil(delay / 1000) + " s…";

@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"math"
@@ -34,6 +35,7 @@ type watchRoom struct {
 	invitation string
 	memberKey  string
 	owner      [sha256.Size]byte
+	creator    string
 	video      roomVideo
 	expires    time.Time
 
@@ -60,7 +62,39 @@ type roomSnapshot struct {
 	Viewers []string `json:"viewers"`
 }
 
-func (s *roomStore) create(owner [sha256.Size]byte, video roomVideo, position float64) (*watchRoom, error) {
+type roomListing struct {
+	ID      string `json:"id"`
+	Creator string `json:"creator"`
+}
+
+func (s *roomStore) active() []roomListing {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rooms := make([]roomListing, 0, len(s.rooms))
+	for _, room := range s.rooms {
+		if room.active() {
+			rooms = append(rooms, roomListing{ID: room.id, Creator: room.creator})
+		}
+	}
+
+	slices.SortFunc(rooms, func(first, second roomListing) int {
+		return cmp.Or(cmp.Compare(first.Creator, second.Creator), cmp.Compare(first.ID, second.ID))
+	})
+
+	return rooms
+}
+
+func (r *watchRoom) active() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.connections > 0 && !r.closed && time.Now().Before(r.expires)
+}
+
+func (s *roomStore) create(
+	owner [sha256.Size]byte, creator string, video roomVideo, position float64,
+) (*watchRoom, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -86,6 +120,7 @@ func (s *roomStore) create(owner [sha256.Size]byte, video roomVideo, position fl
 		invitation: rand.Text(),
 		memberKey:  rand.Text(),
 		owner:      owner,
+		creator:    creator,
 		video:      video,
 		expires:    now.Add(roomLifetime),
 		changed:    make(chan struct{}),

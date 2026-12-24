@@ -32,7 +32,9 @@ With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` hea
 
 ## Watch Together
 
-Open a video and choose **Watch together**. Use **Copy invite** to share access to the room.
+Open a video and choose **Watch together**. Signed-in viewers can join from **Rooms** next to **Watch history**.
+The menu lists rooms with connected viewers by creator and a six-character ID. Use **Copy invite** to share a
+link that also works when the room is empty.
 Each viewer must sign in. The invite works for up to eight hours. Everyone in the room can play,
 pause, seek, copy the invitation or end the room. Progress is saved in each viewer's watch history.
 Quality, sound and subtitles are personal. Rooms end on service restart or when the creator signs out.

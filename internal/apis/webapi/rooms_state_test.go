@@ -16,10 +16,10 @@ func TestWatchRoomRetriesAndRevocation(t *testing.T) {
 	owner := sha256.Sum256([]byte("room host"))
 	video := roomVideo{pathHash: "room video"}
 
-	room, err := store.create(owner, video, 12)
+	room, err := store.create(owner, "Host", video, 12)
 	require.NoError(t, err)
 
-	repeated, err := store.create(owner, video, 15)
+	repeated, err := store.create(owner, "Host", video, 15)
 	require.NoError(t, err)
 	require.Same(t, room, repeated)
 
@@ -46,10 +46,10 @@ func TestMembershipIsScopedToSessionAndRoom(t *testing.T) {
 
 	store := roomStore{rooms: make(map[string]*watchRoom)}
 
-	first, err := store.create([sha256.Size]byte{}, roomVideo{pathHash: "first"}, 0)
+	first, err := store.create([sha256.Size]byte{}, "Host", roomVideo{pathHash: "first"}, 0)
 	require.NoError(t, err)
 
-	second, err := store.create([sha256.Size]byte{}, roomVideo{pathHash: "second"}, 0)
+	second, err := store.create([sha256.Size]byte{}, "Host", roomVideo{pathHash: "second"}, 0)
 	require.NoError(t, err)
 
 	session := sha256.Sum256([]byte("login"))
@@ -64,7 +64,7 @@ func TestWatchRoomViewerPresence(t *testing.T) {
 
 	store := roomStore{rooms: make(map[string]*watchRoom)}
 
-	room, err := store.create([sha256.Size]byte{}, roomVideo{}, 0)
+	room, err := store.create([sha256.Size]byte{}, "Host", roomVideo{}, 0)
 	require.NoError(t, err)
 	require.True(t, room.connect("Viewer"))
 	require.True(t, room.connect("Viewer"))
@@ -86,7 +86,7 @@ func TestWatchRoomPausesWhenLastViewerDisconnects(t *testing.T) {
 
 	store := roomStore{rooms: make(map[string]*watchRoom)}
 
-	room, err := store.create([sha256.Size]byte{}, roomVideo{}, 0)
+	room, err := store.create([sha256.Size]byte{}, "Host", roomVideo{}, 0)
 	require.NoError(t, err)
 	require.True(t, room.connect("First"))
 	require.True(t, room.connect("First"))
@@ -133,10 +133,10 @@ func TestEndMatchingRoomsNotifiesViewers(t *testing.T) {
 	store := roomStore{rooms: make(map[string]*watchRoom)}
 	owner := sha256.Sum256([]byte("previous session"))
 
-	currentRoom, err := store.create(owner, roomVideo{pathHash: "first"}, 0)
+	currentRoom, err := store.create(owner, "Host", roomVideo{pathHash: "first"}, 0)
 	require.NoError(t, err)
 
-	otherRoom, err := store.create([sha256.Size]byte{}, roomVideo{pathHash: "second"}, 0)
+	otherRoom, err := store.create([sha256.Size]byte{}, "Host", roomVideo{pathHash: "second"}, 0)
 	require.NoError(t, err)
 
 	_, changed, open := currentRoom.snapshot()
@@ -173,4 +173,51 @@ func TestRoomSpreadsSimultaneousJoins(t *testing.T) {
 	require.Equal(t, 7200*time.Millisecond, room.reserveJoin(now.Add(time.Second)))
 
 	require.Zero(t, room.reserveJoin(now.Add(10*time.Second)))
+}
+
+func TestRoomListingFollowsConnectedViewers(t *testing.T) {
+	t.Parallel()
+
+	store := roomStore{rooms: make(map[string]*watchRoom)}
+
+	room, err := store.create([sha256.Size]byte{}, "Host", roomVideo{}, 0)
+	require.NoError(t, err)
+	require.Empty(t, store.active())
+	require.False(t, room.canJoin(""))
+	require.True(t, room.canJoin(room.invitation))
+	require.True(t, room.connect("Host"))
+	require.True(t, room.connect("Guest"))
+
+	listing := []roomListing{{ID: room.id, Creator: "Host"}}
+	require.Equal(t, listing, store.active())
+	require.True(t, room.canJoin(""))
+	require.False(t, room.canJoin("invalid"))
+
+	room.disconnect("Host")
+	require.Equal(t, listing, store.active())
+	room.disconnect("Guest")
+	require.Empty(t, store.active())
+	require.False(t, room.canJoin(""))
+	require.True(t, room.canJoin(room.invitation))
+}
+
+func TestActiveRoomsExcludeExpiredAndEndedRooms(t *testing.T) {
+	t.Parallel()
+
+	store := roomStore{rooms: make(map[string]*watchRoom)}
+
+	first, err := store.create([sha256.Size]byte{}, "Host", roomVideo{pathHash: "first"}, 0)
+	require.NoError(t, err)
+
+	second, err := store.create([sha256.Size]byte{}, "Host", roomVideo{pathHash: "second"}, 0)
+	require.NoError(t, err)
+	require.True(t, first.connect("Guest"))
+	require.True(t, second.connect("Guest"))
+	require.Len(t, store.active(), 2)
+
+	first.expires = time.Now().Add(-time.Second)
+
+	require.Equal(t, []roomListing{{ID: second.id, Creator: "Host"}}, store.active())
+	store.end(second)
+	require.Empty(t, store.active())
 }

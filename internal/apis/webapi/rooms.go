@@ -26,6 +26,7 @@ type roomAccess struct {
 type roomAccessKey struct{}
 
 func (r *Presentation) registerRoomRoutes(ctx context.Context, site fiber.Router) {
+	site.Get("/api/rooms", r.requireSession, r.listRooms)
 	site.Post("/api/rooms", r.requireMutationOrigin, r.requireSession, r.createRoom)
 	rooms := site.Group("/rooms", r.requireMutationOrigin)
 	rooms.Get("/:room", r.requirePage, r.roomPage)
@@ -35,6 +36,12 @@ func (r *Presentation) registerRoomRoutes(ctx context.Context, site fiber.Router
 	rooms.Get("/:room/access", r.roomAccess, func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 	rooms.Put("/:room/state", r.roomAccess, r.updateRoom)
 	rooms.Delete("/:room", r.endRoom)
+}
+
+func (r *Presentation) listRooms(c fiber.Ctx) error {
+	c.Set(fiber.HeaderCacheControl, noStore)
+
+	return c.JSON(r.rooms.active())
 }
 
 func (r *Presentation) createRoom(c fiber.Ctx) error {
@@ -63,7 +70,9 @@ func (r *Presentation) createRoom(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	room, err := r.rooms.create(r.roomOwner(c), video, request.Position)
+	profile := fiber.Locals[authservice.Profile](c, sessionProfileKey{})
+
+	room, err := r.rooms.create(r.roomOwner(c), profile.Nickname, video, request.Position)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -105,7 +114,7 @@ func (r *Presentation) confirmRoomSource(c fiber.Ctx, room *watchRoom) error {
 func (r *Presentation) roomPage(c fiber.Ctx) error {
 	room := r.rooms.get(c.Params("room"))
 	if room == nil {
-		return fiber.ErrNotFound
+		return sendHTML(c.Status(fiber.StatusNotFound), r.renderHTML(roomJoinHTML, "{{join_path}}", ""))
 	}
 
 	if r.hasRoomAccess(c, room) {
@@ -128,7 +137,7 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 	}
 
 	room := r.rooms.get(c.Params("room"))
-	if room == nil || subtle.ConstantTimeCompare([]byte(request.Invitation), []byte(room.invitation)) != 1 {
+	if room == nil || !room.canJoin(request.Invitation) {
 		return fiber.ErrNotFound
 	}
 
@@ -144,6 +153,14 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 	})
 
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (r *watchRoom) canJoin(invitation string) bool {
+	if invitation == "" {
+		return r.active()
+	}
+
+	return subtle.ConstantTimeCompare([]byte(invitation), []byte(r.invitation)) == 1
 }
 
 func (r *Presentation) hasRoomAccess(c fiber.Ctx, room *watchRoom) bool {
