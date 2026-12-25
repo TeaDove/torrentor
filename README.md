@@ -39,6 +39,11 @@ Each viewer must sign in. The invite works for up to eight hours. Everyone in th
 pause, seek, copy the invitation or end the room. Progress is saved in each viewer's watch history.
 Quality, sound and subtitles are personal. Rooms end on service restart or when the creator signs out.
 
+Use **Previous** and **Next** to browse videos in the same torrent in lexicographic path order.
+In a room, these controls switch the video for everyone and pause it at the start. The invitation stays valid.
+Press **Space** or **K** to play or pause, **J** or **L** to seek five seconds back or forward, and **F** to
+toggle fullscreen.
+
 ## Local development
 
 Install Go 1.27 and FFmpeg. Export `TORRENTOR_ADMIN_PASSWORD` and set `TORRENTOR_SECURE_COOKIES=false`

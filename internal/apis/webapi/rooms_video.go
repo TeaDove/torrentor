@@ -44,8 +44,55 @@ func (r *Presentation) findRoomVideo(video roomVideo) (*dto.FileEntity, error) {
 	return file, nil
 }
 
+func (r *Presentation) changeRoomVideo(c fiber.Ctx) error {
+	type changeRequest struct {
+		File     string  `json:"file"`
+		Revision *uint64 `json:"revision"`
+	}
+
+	request, err := readAuthJSON[changeRequest](c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if request.File == "" || request.Revision == nil {
+		return fiber.ErrBadRequest
+	}
+
+	room := fiber.Locals[roomAccess](c, roomAccessKey{}).room
+	current := room.currentVideo()
+
+	if current.pathHash == request.File {
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+
+	file, err := r.findRoomVideo(current)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	previous, next := adjacentVideos(file)
+	if (previous == nil || previous.PathHash != request.File) && (next == nil || next.PathHash != request.File) {
+		return fiber.ErrConflict
+	}
+
+	target := roomVideo{hash: current.hash, pathHash: request.File}
+
+	err = r.roomVideoReady(target)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	err = room.changeVideo(target, *request.Revision)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func (r *Presentation) watchRoomVideo(c fiber.Ctx, room *watchRoom) error {
-	file, err := r.findRoomVideo(room.video)
+	file, err := r.findRoomVideo(room.currentVideo())
 	if err != nil {
 		return errors.WithStack(err)
 	}

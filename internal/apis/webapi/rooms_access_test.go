@@ -22,6 +22,7 @@ func TestWatchRoomRequiresSession(t *testing.T) {
 		"/rooms/abc/sync":   http.MethodGet,
 		"/rooms/abc/access": http.MethodGet,
 		"/rooms/abc/state":  http.MethodPut,
+		"/rooms/abc/video":  http.MethodPut,
 		"/rooms/abc":        http.MethodDelete,
 	} {
 		response := exchange(t, app, method, path, "", nil)

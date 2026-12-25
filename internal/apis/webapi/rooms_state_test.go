@@ -7,6 +7,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+
+	"github.com/teadove/torrentor/internal/dto"
 )
 
 func TestWatchRoomRetriesAndRevocation(t *testing.T) {
@@ -25,7 +27,7 @@ func TestWatchRoomRetriesAndRevocation(t *testing.T) {
 
 	require.True(t, room.connect("First"))
 
-	state := roomPlayback{Position: 20, Playing: true, Rate: 1, Revision: 1}
+	state := roomPlayback{File: video.pathHash, Position: 20, Playing: true, Rate: 1, Revision: 1}
 	require.NoError(t, room.update(state))
 	require.NoError(t, room.update(roomPlayback{Position: 100, Rate: 1, Revision: 1}))
 	require.ErrorIs(t, room.update(roomPlayback{Rate: 1, Revision: 3}), fiber.ErrConflict)
@@ -220,4 +222,73 @@ func TestActiveRoomsExcludeExpiredAndEndedRooms(t *testing.T) {
 	require.Equal(t, []roomListing{{ID: second.id, Creator: "Host"}}, store.active())
 	store.end(second)
 	require.Empty(t, store.active())
+}
+
+func TestRoomVideoChangePreservesMembershipAndRejectsLateCommands(t *testing.T) {
+	t.Parallel()
+
+	store := roomStore{rooms: make(map[string]*watchRoom)}
+	first := roomVideo{pathHash: "first"}
+	second := roomVideo{pathHash: "second"}
+	room, err := store.create([sha256.Size]byte{}, "Host", first, 20)
+	require.NoError(t, err)
+	require.True(t, room.connect("Guest"))
+
+	token := room.memberToken(sha256.Sum256([]byte("login")))
+	_, changed, _ := room.snapshot()
+
+	require.NoError(t, room.changeVideo(second, 0))
+	select {
+	case <-changed:
+	default:
+		t.Fatal("viewers did not receive the new video")
+	}
+
+	require.NoError(t, room.changeVideo(second, 0))
+	require.NoError(t, room.update(roomPlayback{File: first.pathHash, Position: 90, Rate: 1, Revision: 1}))
+	late := roomPlayback{File: first.pathHash, Position: 90, Playing: true, Rate: 1, Revision: 2}
+	require.ErrorIs(t, room.update(late), fiber.ErrConflict)
+	require.ErrorIs(t, room.changeVideo(first, 0), fiber.ErrConflict)
+
+	snapshot, _, open := room.snapshot()
+	require.True(t, open)
+	require.Equal(t, "second", snapshot.File)
+	require.Equal(t, roomPlayback{File: second.pathHash, Rate: 1, Revision: 1}, snapshot.roomPlayback)
+	require.Equal(t, []string{"Guest"}, snapshot.Viewers)
+	require.Equal(t, token, room.memberToken(sha256.Sum256([]byte("login"))))
+	require.NoError(t, room.changeVideo(first, 1))
+	require.Equal(t, first, room.currentVideo())
+	store.end(room)
+	require.ErrorIs(t, room.changeVideo(second, 2), fiber.ErrNotFound)
+}
+
+func TestAdjacentVideosUsePathOrderAndKeepUnfinishedEpisodes(t *testing.T) {
+	t.Parallel()
+
+	series := &dto.TorrentEntity{FilePathMap: make(map[string]*dto.FileEntity)}
+	add := func(path, kind string, completed bool) *dto.FileEntity {
+		file := &dto.FileEntity{Path: path, Mimetype: kind, Completed: completed, Torrent: series}
+		series.FilePathMap[path] = file
+
+		return file
+	}
+
+	last := add("Season 2/01.avi", "video/x-msvideo", true)
+	first := add("Season 1/10.mp4", "video/mp4", true)
+	middle := add("Season 1/2.mkv", "video/x-matroska", false)
+	add("Season 1/10.srt", "text/plain", true)
+	add("Season 1/2.txt", "text/plain", true)
+
+	previous, next := adjacentVideos(first)
+	require.Nil(t, previous)
+	require.Same(t, middle, next)
+	require.Contains(t, navigationAttributes(next), "disabled")
+
+	previous, next = adjacentVideos(middle)
+	require.Same(t, first, previous)
+	require.Same(t, last, next)
+
+	previous, next = adjacentVideos(last)
+	require.Same(t, middle, previous)
+	require.Nil(t, next)
 }

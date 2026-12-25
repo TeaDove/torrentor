@@ -18,6 +18,7 @@ export function setupWatchTogether(video) {
   const panel = document.getElementById("watch-room");
   const status = document.getElementById("watch-room-status");
   const create = document.getElementById("watch-together");
+  setupNavigation(video, status);
 
   if (!video.dataset.room) {
     if (!video.dataset.torrent) return;
@@ -54,6 +55,31 @@ export function setupWatchTogether(video) {
   }
 
   showRoom(video, panel, status);
+}
+
+function setupNavigation(video, status) {
+  const buttons = document.querySelectorAll(".watch-navigation button[data-file]");
+  for (const button of buttons) {
+    button.addEventListener("click", async () => {
+      const file = button.dataset.file;
+      if (!video.dataset.room) {
+        location.assign(appURL("torrents/" + video.dataset.torrent + "/watch/" + file));
+        return;
+      }
+
+      if (!video.dataset.roomRevision) return;
+      for (const item of buttons) item.disabled = true;
+      try {
+        const response = await roomRequest(appURL(video.dataset.room + "/video"),
+          jsonRequest("PUT", { file, revision: Number(video.dataset.roomRevision) }));
+        if (response.status === 409) throw new Error("The room changed or this video is not ready yet. Try again.");
+        if (!response.ok) throw new Error("Could not change the video.");
+      } catch (error) {
+        status.textContent = error.message;
+        for (const item of buttons) item.disabled = false;
+      }
+    });
+  }
 }
 
 function showRoom(video, panel, status) {
@@ -106,6 +132,7 @@ function updateParticipants(names) {
 
 function synchronizeRoom({ video, status, room, copy, end }) {
   let socket;
+  let changingVideo = false;
   let snapshot;
   let receivedAt = 0;
   let revision = 0;
@@ -153,12 +180,13 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     }
 
     const playback = {
+      file: video.dataset.file,
       position: video.currentTime, playing: !video.paused && !video.ended, ended: video.ended, rate: video.playbackRate,
     };
     const connection = socket;
     pending++;
     sending = sending.then(async () => {
-      if (connection !== socket || connection.readyState !== WebSocket.OPEN) return;
+      if (changingVideo || connection !== socket || connection.readyState !== WebSocket.OPEN) return;
       const nextRevision = revision + 1;
       const response = await roomRequest(room + "/state",
         jsonRequest("PUT", { ...playback, revision: nextRevision }));
@@ -175,7 +203,17 @@ function synchronizeRoom({ video, status, room, copy, end }) {
   for (const event of ["play", "pause", "seeked", "ratechange"]) video.addEventListener(event, publish);
 
   connectRoom({ room, status, copy, end }, (connection, state) => {
-    if (state.revision < revision) return;
+    if (changingVideo || state.revision < revision) return;
+    if (state.file && state.file !== video.dataset.file) {
+      changingVideo = true;
+      snapshot = undefined;
+      video.controls = false;
+      video.pause();
+      status.textContent = "Changing video…";
+      setTimeout(() => location.reload(), state.delayMs ?? 0);
+      return;
+    }
+    video.dataset.roomRevision = String(state.revision);
     if (!snapshot) document.dispatchEvent(new Event("room-presence"));
     socket = connection;
     snapshot = state;
@@ -186,6 +224,7 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     applySnapshot();
   }, () => {
     snapshot = undefined;
+    delete video.dataset.roomRevision;
     document.dispatchEvent(new Event("room-presence"));
     video.controls = false;
     video.pause();

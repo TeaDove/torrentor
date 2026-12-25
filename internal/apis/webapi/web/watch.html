@@ -23,6 +23,10 @@
         <video {{video_attributes}} data-watch-source="{{watch_source}}" data-watch-clock="{{watch_clock}}"
           data-torrent="{{torrent_hash}}" data-file="{{file_hash}}" controls playsinline></video>
         <div class="watch-actions">
+          <div class="watch-navigation" role="group" aria-label="Videos in this torrent" {{navigation}}>
+            <button type="button" class="button secondary" id="watch-previous" {{previous_video}}>‹ Previous</button>
+            <button type="button" class="button secondary" id="watch-next" {{next_video}}>Next ›</button>
+          </div>
           <a class="button secondary" href="{{download_source}}" download>Download video</a>
           <button id="watch-together" class="button secondary" type="button" hidden>Watch together</button>
           <button id="watch-retry" class="button secondary" type="button" hidden>Retry playback</button>

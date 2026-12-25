@@ -35,6 +35,7 @@ func (r *Presentation) registerRoomRoutes(ctx context.Context, site fiber.Router
 	rooms.Get("/:room/sync", r.roomAccess, func(c fiber.Ctx) error { return r.roomSocket(ctx, c) })
 	rooms.Get("/:room/access", r.roomAccess, func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNoContent) })
 	rooms.Put("/:room/state", r.roomAccess, r.updateRoom)
+	rooms.Put("/:room/video", r.roomAccess, r.changeRoomVideo)
 	rooms.Delete("/:room", r.endRoom)
 }
 
@@ -101,7 +102,7 @@ func (r *Presentation) confirmRoomSource(c fiber.Ctx, room *watchRoom) error {
 		return authenticationFailure(c, err)
 	}
 
-	_, err = r.findRoomVideo(room.video)
+	_, err = r.findRoomVideo(room.currentVideo())
 	if err != nil {
 		r.rooms.end(room)
 

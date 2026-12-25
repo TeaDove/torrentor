@@ -2,6 +2,7 @@ import { formatRate, mediaRates, requiredRate, trackNativeBuffer, transferMeter 
 import { createHLS } from "./segments.js";
 import { prepareEstimate } from "./prepare.js";
 import { appURL, goToLogin } from "./paths.js";
+import { setupShortcuts, updateSubtitleSize } from "./player.js";
 import { setupWatchTogether } from "./watchroom.js";
 import { trackWatchProgress } from "./watchhistory.js";
 
@@ -31,6 +32,9 @@ const source = appURL(video.dataset.playback);
 const directMedia = video.dataset.media ? appURL(video.dataset.media) : "";
 const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
 setupWatchTogether(video);
+setupShortcuts(video, (message) => status(message, true));
+new ResizeObserver(() => updateSubtitleSize(video)).observe(video);
+video.addEventListener("loadedmetadata", () => updateSubtitleSize(video));
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames([navigator.language], { type: "language" })
   : null;
@@ -257,6 +261,7 @@ function showPlayer(tracks, preferences) {
 function previewSubtitleSize() {
   const { value, label } = subtitleSizes[subtitleSizeInput.valueAsNumber];
   video.dataset.subtitleSize = value;
+  updateSubtitleSize(video);
   subtitleSizeInput.setAttribute("aria-valuetext", label);
   showSettingValue("size", label);
   return value;

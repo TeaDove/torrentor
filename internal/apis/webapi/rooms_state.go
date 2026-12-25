@@ -36,7 +36,7 @@ type watchRoom struct {
 	memberKey  string
 	owner      [sha256.Size]byte
 	creator    string
-	video      roomVideo
+	hash       metainfo.Hash
 	expires    time.Time
 
 	mu          sync.Mutex
@@ -50,6 +50,7 @@ type watchRoom struct {
 }
 
 type roomPlayback struct {
+	File     string  `json:"file"`
 	Position float64 `json:"position"`
 	Playing  bool    `json:"playing"`
 	Ended    bool    `json:"ended"`
@@ -60,6 +61,7 @@ type roomPlayback struct {
 type roomSnapshot struct {
 	roomPlayback
 	Viewers []string `json:"viewers"`
+	DelayMs int64    `json:"delayMs,omitempty"`
 }
 
 type roomListing struct {
@@ -106,7 +108,7 @@ func (s *roomStore) create(
 			continue
 		}
 
-		if room.owner == owner && room.video == video {
+		if room.owner == owner && room.currentVideo() == video {
 			return room, nil
 		}
 	}
@@ -121,10 +123,10 @@ func (s *roomStore) create(
 		memberKey:  rand.Text(),
 		owner:      owner,
 		creator:    creator,
-		video:      video,
+		hash:       video.hash,
 		expires:    now.Add(roomLifetime),
 		changed:    make(chan struct{}),
-		state:      roomPlayback{Position: position, Rate: 1},
+		state:      roomPlayback{File: video.pathHash, Position: position, Rate: 1},
 		updated:    now,
 		viewers:    make(map[string]int),
 	}
@@ -198,6 +200,42 @@ func (r *watchRoom) snapshot() (roomSnapshot, <-chan struct{}, bool) {
 	return roomSnapshot{roomPlayback: state, Viewers: viewers}, r.changed, !r.closed && now.Before(r.expires)
 }
 
+func (r *watchRoom) currentVideo() roomVideo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return roomVideo{hash: r.hash, pathHash: r.state.File}
+}
+
+func (r *watchRoom) changeVideo(target roomVideo, revision uint64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := time.Now()
+	if r.closed || !now.Before(r.expires) {
+		return fiber.ErrNotFound
+	}
+
+	if target.hash != r.hash || target.pathHash == "" {
+		return fiber.ErrBadRequest
+	}
+
+	if target.pathHash == r.state.File {
+		return nil
+	}
+
+	if revision != r.state.Revision {
+		return fiber.ErrConflict
+	}
+
+	r.state = roomPlayback{File: target.pathHash, Rate: 1, Revision: revision + 1}
+	r.updated = now
+	r.nextJoin = now
+	r.notify()
+
+	return nil
+}
+
 func (r *watchRoom) positionAt(now time.Time) float64 {
 	if !r.state.Playing {
 		return r.state.Position
@@ -218,7 +256,7 @@ func (r *watchRoom) update(next roomPlayback) error {
 		return nil
 	}
 
-	if next.Revision != r.state.Revision+1 || (next.Playing && r.connections == 0) {
+	if next.File != r.state.File || next.Revision != r.state.Revision+1 || (next.Playing && r.connections == 0) {
 		return fiber.ErrConflict
 	}
 

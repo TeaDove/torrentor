@@ -28,6 +28,9 @@ var watchHTML string
 //go:embed web/watch.js
 var watchScript string
 
+//go:embed web/player.js
+var playerScript string
+
 //go:embed web/segments.js
 var segmentScript string
 
@@ -96,6 +99,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
 	site.Get("/assets/prepare.js", serveWebScript(prepareScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/player.js", serveWebScript(playerScript))
 	site.Get("/assets/segments.js", serveWebScript(segmentScript))
 	site.Get("/assets/speeds.js", serveWebScript(speedScript))
 	site.Get("/assets/roomjoin.js", serveWebScript(roomJoinScript))
@@ -148,13 +152,55 @@ func validateWatchFile(file *dto.FileEntity) error {
 	return nil
 }
 
+func adjacentVideos(current *dto.FileEntity) (*dto.FileEntity, *dto.FileEntity) {
+	var previous *dto.FileEntity
+
+	for _, file := range current.Torrent.FlatFiles() {
+		if !file.IsVideo() {
+			continue
+		}
+
+		if file.Path > current.Path {
+			return previous, file
+		}
+
+		if file.Path < current.Path {
+			previous = file
+		}
+	}
+
+	return previous, nil
+}
+
+func navigationAttributes(file *dto.FileEntity) string {
+	if file == nil {
+		return "disabled"
+	}
+
+	if !file.Completed {
+		return `disabled title="Waiting for download · ` + html.EscapeString(file.Name) + `"`
+	}
+
+	return `data-file="` + html.EscapeString(file.PathHash) + `" title="` + html.EscapeString(file.Name) + `"`
+}
+
 func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, room *watchRoom) error {
 	detail := "torrents/" + file.Torrent.InfoHash.String()
 	media := "api/" + detail + "/files/" + file.PathHash
 	progress, hash, pathHash := media+"/watch-progress", file.Torrent.InfoHash.String(), file.PathHash
 
+	previous, next := adjacentVideos(file)
+	navigation := ""
+
+	if previous == nil && next == nil {
+		navigation = "hidden"
+	}
+
 	document := r.renderHTML(
 		watchHTML,
+		"{{navigation}}", navigation,
+		"{{previous_video}}", navigationAttributes(previous),
+		"{{next_video}}", navigationAttributes(next),
 		"{{video_title}}", html.EscapeString(file.Name),
 		"{{download_source}}", html.EscapeString(media),
 		"{{video_attributes}}", watchVideoAttributes(file, media, room),

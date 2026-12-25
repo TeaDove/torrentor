@@ -748,25 +748,23 @@ dialog::backdrop { background: #0c1713a0; }
   width: min(100%, 70rem);
   margin-inline: auto;
   max-height: 75vh;
-  background: #101914;
+  background: #000;
   border-radius: 0.625rem;
 }
 
 .watch-page video[data-subtitle-size]::cue {
-  font-size: clamp(0.9rem, 3vmin, 2rem);
+  font-size: var(--subtitle-size);
 }
 
-.watch-page video[data-subtitle-size="small"]::cue {
-  font-size: clamp(0.75rem, 2.4vmin, 1.6rem);
+.watch-page video:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  outline: none;
 }
 
-.watch-page video[data-subtitle-size="large"]::cue {
-  font-size: clamp(1.125rem, 3.75vmin, 2.5rem);
-}
-
-.watch-page video[data-subtitle-size="largest"]::cue {
-  font-size: clamp(1.35rem, 4.5vmin, 3rem);
-}
+.watch-page video::backdrop { background: #000; }
 
 .watch-page video[data-playback]::-webkit-media-controls-toggle-closed-captions-button {
   display: none !important;
@@ -784,6 +782,11 @@ dialog::backdrop { background: #0c1713a0; }
 #watch-status {
   width: min(100%, 70rem);
   margin-inline: auto;
+}
+
+.watch-navigation {
+  display: flex;
+  gap: 0.5rem;
 }
 
 .watch-tools {

@@ -48,8 +48,15 @@ func (r *Presentation) serveRoomSocket(ctx context.Context, conn *websocket.Conn
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
+	var file string
+
 	for {
 		snapshot, changed, open := room.snapshot()
+		if file != "" && file != snapshot.File {
+			snapshot.DelayMs = room.reserveJoin(time.Now()).Milliseconds()
+		}
+
+		file = snapshot.File
 
 		err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err != nil {
