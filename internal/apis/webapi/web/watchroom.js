@@ -103,19 +103,41 @@ function showRoom(video, panel, status) {
     resetCopy = setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
   });
 
-  end.addEventListener("click", async () => {
-    end.disabled = true;
+  setupExit(video, room, status, end);
+  synchronizeRoom({ video, status, room, copy, end });
+}
+
+function setupExit(video, room, status, end) {
+  const prompt = document.getElementById("confirm-end");
+  const confirm = document.getElementById("confirm-end-room");
+  const cancel = document.getElementById("cancel-end");
+  const leave = document.getElementById("watch-leave-room");
+  const solo = appURL("torrents/" + video.dataset.torrent + "/watch/" + video.dataset.file);
+  leave.addEventListener("click", () => location.replace(solo));
+  end.addEventListener("click", () => {
+    end.hidden = true;
+    prompt.hidden = false;
+    cancel.focus();
+  });
+  cancel.addEventListener("click", () => {
+    prompt.hidden = true;
+    end.hidden = false;
+    end.focus();
+  });
+  prompt.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") cancel.click();
+  });
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = cancel.disabled = leave.disabled = true;
     try {
       const response = await roomRequest(room, { method: "DELETE" });
       if (!response.ok) throw new Error("Could not end the room. Try again.");
-      location.replace(appURL("torrents/" + video.dataset.torrent + "/watch/" + video.dataset.file));
+      location.replace(solo);
     } catch (error) {
       status.textContent = error.message;
-      end.disabled = false;
+      confirm.disabled = cancel.disabled = leave.disabled = false;
     }
   });
-
-  synchronizeRoom({ video, status, room, copy, end });
 }
 
 function updateParticipants(names) {
@@ -140,14 +162,12 @@ function synchronizeRoom({ video, status, room, copy, end }) {
   let blocked = false;
   let remoteSeek = false;
   let sending = Promise.resolve();
-  video.controls = false;
 
   function applySnapshot() {
     if (!snapshot || pending || video.dataset.switchingMedia || video.readyState === 0) return;
     const elapsed = snapshot.playing ? (performance.now() - receivedAt) / 1000 : 0;
     const target = snapshot.ended ? video.duration : Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
     const tolerance = snapshot.ended ? 0 : snapshot.playing ? 0.75 : 0.15;
-    video.controls = true;
 
     if (!video.seeking && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance) {
       remoteSeek = true;
@@ -207,7 +227,7 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     if (state.file && state.file !== video.dataset.file) {
       changingVideo = true;
       snapshot = undefined;
-      video.controls = false;
+      delete video.dataset.roomRevision;
       video.pause();
       status.textContent = "Changing video…";
       setTimeout(() => location.reload(), state.delayMs ?? 0);
@@ -226,7 +246,6 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     snapshot = undefined;
     delete video.dataset.roomRevision;
     document.dispatchEvent(new Event("room-presence"));
-    video.controls = false;
     video.pause();
   });
 }
@@ -257,6 +276,7 @@ function connectRoom({ room, status, copy, end }, receive, disconnect) {
         updateParticipants([]);
         copy.disabled = true;
         end.disabled = true;
+        document.getElementById("confirm-end").hidden = true;
         return;
       }
 

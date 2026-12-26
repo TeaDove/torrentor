@@ -2,7 +2,7 @@ import { formatRate, mediaRates, requiredRate, trackNativeBuffer, transferMeter 
 import { createHLS } from "./segments.js";
 import { prepareEstimate } from "./prepare.js";
 import { appURL, goToLogin } from "./paths.js";
-import { setupShortcuts, updateSubtitleSize } from "./player.js";
+import { setupPlayer, updateSubtitleSize } from "./player.js";
 import { setupWatchTogether } from "./watchroom.js";
 import { trackWatchProgress } from "./watchhistory.js";
 
@@ -32,7 +32,7 @@ const source = appURL(video.dataset.playback);
 const directMedia = video.dataset.media ? appURL(video.dataset.media) : "";
 const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
 setupWatchTogether(video);
-setupShortcuts(video, (message) => status(message, true));
+setupPlayer(video, (message) => status(message, true));
 new ResizeObserver(() => updateSubtitleSize(video)).observe(video);
 video.addEventListener("loadedmetadata", () => updateSubtitleSize(video));
 const languageNames = typeof Intl.DisplayNames === "function"
@@ -616,6 +616,7 @@ controls.addEventListener("beforetoggle", (event) => {
     controls.querySelectorAll("details[open]").forEach((section) => { section.open = false; });
   }
 });
+document.addEventListener("fullscreenchange", repositionPlaybackSettings);
 window.addEventListener("resize", repositionPlaybackSettings);
 window.addEventListener("scroll", repositionPlaybackSettings, { passive: true });
 

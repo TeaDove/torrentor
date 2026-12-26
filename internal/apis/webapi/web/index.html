@@ -147,7 +147,13 @@
     </section>
     <section id="history" hidden>
       <a class="back-link" href="./">← All torrents</a>
-      <div class="page-heading"><h1 id="history-heading">Watch history</h1></div>
+      <div class="page-heading">
+        <h1 id="history-heading">Watch history</h1>
+        <div id="history-filter" role="group" aria-label="Filter history" hidden>
+          <button type="button" id="history-all" aria-pressed="true">All</button>
+          <button type="button" id="history-unfinished" aria-pressed="false">In progress</button>
+        </div>
+      </div>
       <div class="panel">
         <p id="history-status" class="list-feedback feedback" role="status">Loading watch history…</p>
         <table class="history-table" aria-labelledby="history-heading" hidden>

@@ -28,6 +28,7 @@ type roomStore struct {
 type roomVideo struct {
 	hash     metainfo.Hash
 	pathHash string
+	title    string
 }
 
 type watchRoom struct {
@@ -41,6 +42,7 @@ type watchRoom struct {
 
 	mu          sync.Mutex
 	changed     chan struct{}
+	title       string
 	state       roomPlayback
 	updated     time.Time
 	nextJoin    time.Time
@@ -67,6 +69,8 @@ type roomSnapshot struct {
 type roomListing struct {
 	ID      string `json:"id"`
 	Creator string `json:"creator"`
+	Title   string `json:"title"`
+	Viewers int    `json:"viewers"`
 }
 
 func (s *roomStore) active() []roomListing {
@@ -75,8 +79,9 @@ func (s *roomStore) active() []roomListing {
 
 	rooms := make([]roomListing, 0, len(s.rooms))
 	for _, room := range s.rooms {
-		if room.active() {
-			rooms = append(rooms, roomListing{ID: room.id, Creator: room.creator})
+		listing, active := room.listing()
+		if active {
+			rooms = append(rooms, listing)
 		}
 	}
 
@@ -87,11 +92,13 @@ func (s *roomStore) active() []roomListing {
 	return rooms
 }
 
-func (r *watchRoom) active() bool {
+func (r *watchRoom) listing() (roomListing, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return r.connections > 0 && !r.closed && time.Now().Before(r.expires)
+	active := r.connections > 0 && !r.closed && time.Now().Before(r.expires)
+
+	return roomListing{ID: r.id, Creator: r.creator, Title: r.title, Viewers: len(r.viewers)}, active
 }
 
 func (s *roomStore) create(
@@ -124,6 +131,7 @@ func (s *roomStore) create(
 		owner:      owner,
 		creator:    creator,
 		hash:       video.hash,
+		title:      video.title,
 		expires:    now.Add(roomLifetime),
 		changed:    make(chan struct{}),
 		state:      roomPlayback{File: video.pathHash, Position: position, Rate: 1},
@@ -204,7 +212,7 @@ func (r *watchRoom) currentVideo() roomVideo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return roomVideo{hash: r.hash, pathHash: r.state.File}
+	return roomVideo{hash: r.hash, pathHash: r.state.File, title: r.title}
 }
 
 func (r *watchRoom) changeVideo(target roomVideo, revision uint64) error {
@@ -228,6 +236,7 @@ func (r *watchRoom) changeVideo(target roomVideo, revision uint64) error {
 		return fiber.ErrConflict
 	}
 
+	r.title = target.title
 	r.state = roomPlayback{File: target.pathHash, Rate: 1, Revision: revision + 1}
 	r.updated = now
 	r.nextJoin = now

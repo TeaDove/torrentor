@@ -104,24 +104,39 @@ function renderRooms(rooms) {
   picker.hidden = rooms.length === 0;
   if (picker.hidden) picker.open = false;
 
-  if (roomList.children.length === rooms.length && rooms.every(({ id }, index) => {
-    const link = roomList.children[index];
-    return link.dataset.id === id && link.hasAttribute("aria-current") === (link.pathname === location.pathname);
-  })) return;
-
-  roomList.replaceChildren(...rooms.map(({ id, creator }) => {
-    const link = document.createElement("a");
-    link.href = appURL("rooms/" + id);
-    link.dataset.id = id;
+  const links = new Map(Array.from(roomList.children, (link) => [link.dataset.id, link]));
+  rooms.forEach(({ id, creator, title, viewers }, index) => {
+    const link = links.get(id) ?? createRoomLink(id, creator);
+    const video = link.querySelector("small");
+    if (video.textContent !== title) {
+      video.textContent = title;
+      video.title = title;
+    }
+    const count = link.querySelector(".viewer-count");
+    count.textContent = viewers;
+    count.setAttribute("aria-label", viewers === 1 ? "1 viewer" : viewers + " viewers");
     if (link.pathname === location.pathname) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+    if (roomList.children[index] !== link) roomList.insertBefore(link, roomList.children[index] ?? null);
+    links.delete(id);
+  });
+  for (const link of links.values()) link.remove();
+}
 
-    const name = document.createElement("bdi");
-    name.textContent = creator;
-    const code = document.createElement("span");
-    code.textContent = "#" + id.slice(0, 6);
-    link.append(name, code);
-    return link;
-  }));
+function createRoomLink(id, creator) {
+  const link = document.createElement("a");
+  link.href = appURL("rooms/" + id);
+  link.dataset.id = id;
+  const details = document.createElement("div");
+  const name = document.createElement("bdi");
+  name.textContent = creator;
+  const code = document.createElement("code");
+  code.textContent = "#" + id.slice(0, 6);
+  details.append(name, " ", code, document.createElement("small"));
+  const count = document.createElement("span");
+  count.className = "viewer-count";
+  link.append(details, count);
+  return link;
 }
 
 async function refreshRooms() {

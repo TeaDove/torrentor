@@ -8,11 +8,13 @@ import (
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 )
 
-func (r *Presentation) roomVideoReady(video roomVideo) error {
-	file, err := r.findRoomVideo(video)
+func (r *Presentation) roomVideoReady(video *roomVideo) error {
+	file, err := r.findRoomVideo(*video)
 	if err != nil {
 		return errors.WithStack(err)
 	}
+
+	video.title = file.Name
 
 	if file.PlaybackFormat() == "" {
 		return nil
@@ -78,7 +80,7 @@ func (r *Presentation) changeRoomVideo(c fiber.Ctx) error {
 
 	target := roomVideo{hash: current.hash, pathHash: request.File}
 
-	err = r.roomVideoReady(target)
+	err = r.roomVideoReady(&target)
 	if err != nil {
 		return errors.WithStack(err)
 	}

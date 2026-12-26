@@ -1,4 +1,5 @@
 import { appURL, currentRoute, goToLogin } from "./paths.js";
+import { playbackTime } from "./player.js";
 import { prepareEstimate } from "./prepare.js";
 
 const byId = (id) => document.getElementById(id);
@@ -530,11 +531,22 @@ function fileStatus(file, torrent) {
 function fileWatchBadge(history) {
   const started = Boolean(history);
   const completed = Boolean(history?.completed);
-  const watched = started ? Math.min(99, Math.round(100 * history.position / history.duration)) : 0;
-  const label = completed ? "Watched" : started ? "Watched " + watched + "%" : "Unwatched";
-  const badge = node("span", label, "badge watch-badge");
-  badge.dataset.watchState = completed ? "complete" : started ? "partial" : "unwatched";
-  return badge;
+  if (!started || completed) {
+    const badge = node("span", completed ? "Watched" : "Unwatched", "badge watch-badge");
+    badge.dataset.watchState = completed ? "complete" : "unwatched";
+    return badge;
+  }
+
+  const watched = Math.min(99, Math.round(100 * history.position / history.duration));
+  const progress = node("span", undefined, "watch-badge viewing-progress");
+  progress.dataset.watchState = "partial";
+  progress.title = playbackTime(history.position) + " / " + playbackTime(history.duration);
+  const bar = node("span");
+  bar.style.width = watched + "%";
+  const track = node("span", undefined, "viewing-track");
+  track.append(bar);
+  progress.append(node("strong", watched + "%"), " · ", playbackTime(history.position), track);
+  return progress;
 }
 
 function fileRow(file, torrent, setPriority) {
@@ -570,7 +582,15 @@ function fileRow(file, torrent, setPriority) {
       progress.append(node("div", estimate ? label + " · " + estimate : label, "file-info"));
     }
   }
-  appendProgress(progress, file.progress, file.name + " download progress", file.completed);
+  if (file.completed) {
+    const done = node("span", "✓", "download-complete");
+    done.setAttribute("role", "img");
+    done.setAttribute("aria-label", "Downloaded");
+    done.title = "Downloaded";
+    progress.append(done);
+  } else {
+    appendProgress(progress, file.progress, file.name + " download progress", false);
+  }
 
   const size = node("td");
   size.append(sizeValue(file, torrent.preparedSizePending));
@@ -791,13 +811,6 @@ function startDetail(encodedHash) {
   void refresh();
 }
 
-function watchPosition(seconds) {
-  const total = Math.floor(seconds);
-  const twoDigits = (value) => String(value).padStart(2, "0");
-  if (total >= 3600) return Math.floor(total / 3600) + ":" + twoDigits(Math.floor(total / 60) % 60) + ":" + twoDigits(total % 60);
-  return Math.floor(total / 60) + ":" + twoDigits(total % 60);
-}
-
 function historyRow(entry) {
   const row = node("tr");
   const title = node("td");
@@ -807,16 +820,19 @@ function historyRow(entry) {
     link.target = "_blank";
     link.rel = "noopener";
     title.append(link);
+    if (entry.hasEpisodes) {
+      const episodes = node("a", "View episodes →", "episode-link");
+      episodes.href = appURL(torrentURL(entry.torrentHash));
+      title.append(episodes);
+    }
   } else {
     title.append(node("span", entry.title, "file-name"), node("div", "File unavailable", "file-info"));
   }
 
   const state = node("td");
-  const badge = node("span", entry.completed ? "Watched" : "In progress", "badge");
-  badge.classList.toggle("completed", entry.completed);
-  state.append(badge);
-  if (entry.position + 1 < entry.duration) {
-    state.append(node("div", watchPosition(entry.position) + " / " + watchPosition(entry.duration), "progress-details"));
+  state.append(fileWatchBadge(entry));
+  if (entry.completed && entry.position + 1 < entry.duration) {
+    state.append(node("div", playbackTime(entry.position) + " / " + playbackTime(entry.duration), "progress-details"));
   }
 
   row.append(title, state, node("td", date(entry.updatedAt)));
@@ -827,20 +843,37 @@ async function startHistory() {
   const list = byId("history-entries");
   const table = list.closest("table");
   const feedback = byId("history-status");
+  const filters = byId("history-filter");
+  const all = byId("history-all");
+  const unfinished = byId("history-unfinished");
+  let inProgress = false;
   let entries = [];
 
   const sort = setupTableSort(table, {
     name: (entry) => entry.title,
     status: (entry) => Number(entry.completed),
     date: (entry) => entry.updatedAt,
-  }, "date", -1, () => list.replaceChildren(...sort(entries).map(historyRow)));
+  }, "date", -1, render);
+
+  function render() {
+    const visible = inProgress ? entries.filter((entry) => !entry.completed) : entries;
+    all.setAttribute("aria-pressed", String(!inProgress));
+    unfinished.setAttribute("aria-pressed", String(inProgress));
+    list.replaceChildren(...sort(visible).map(historyRow));
+    table.hidden = visible.length === 0;
+    status(feedback, visible.length ? "" : inProgress ? "No videos in progress." : "No videos watched yet.");
+  }
+
+  all.addEventListener("click", () => { inProgress = false; render(); });
+  unfinished.addEventListener("click", () => { inProgress = true; render(); });
 
   try {
     const response = await request("/watch-history");
     entries = await response.json();
-    list.replaceChildren(...sort(entries).map(historyRow));
-    table.hidden = entries.length === 0;
-    status(feedback, entries.length ? "" : "No videos watched yet.");
+    all.textContent = "All · " + entries.length;
+    unfinished.textContent = "In progress · " + entries.filter((entry) => !entry.completed).length;
+    filters.hidden = !entries.length;
+    render();
   } catch (error) {
     status(feedback, "Could not load watch history. " + error.message, true);
   }

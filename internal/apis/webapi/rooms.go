@@ -66,7 +66,7 @@ func (r *Presentation) createRoom(c fiber.Ctx) error {
 
 	video.pathHash = request.File
 
-	err = r.roomVideoReady(video)
+	err = r.roomVideoReady(&video)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -158,7 +158,9 @@ func (r *Presentation) joinRoom(c fiber.Ctx) error {
 
 func (r *watchRoom) canJoin(invitation string) bool {
 	if invitation == "" {
-		return r.active()
+		_, active := r.listing()
+
+		return active
 	}
 
 	return subtle.ConstantTimeCompare([]byte(invitation), []byte(r.invitation)) == 1

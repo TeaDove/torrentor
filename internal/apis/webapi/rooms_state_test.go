@@ -190,12 +190,24 @@ func TestRoomListingFollowsConnectedViewers(t *testing.T) {
 	require.True(t, room.connect("Host"))
 	require.True(t, room.connect("Guest"))
 
-	listing := []roomListing{{ID: room.id, Creator: "Host"}}
+	require.True(t, room.connect("Guest"))
+
+	listing := []roomListing{{ID: room.id, Creator: "Host", Viewers: 2}}
 	require.Equal(t, listing, store.active())
 	require.True(t, room.canJoin(""))
 	require.False(t, room.canJoin("invalid"))
 
 	room.disconnect("Host")
+
+	listing[0].Viewers = 1
+	require.Equal(t, listing, store.active())
+
+	err = room.changeVideo(roomVideo{pathHash: "next", title: "Next episode"}, 0)
+	require.NoError(t, err)
+
+	listing[0].Title = "Next episode"
+	require.Equal(t, listing, store.active())
+	room.disconnect("Guest")
 	require.Equal(t, listing, store.active())
 	room.disconnect("Guest")
 	require.Empty(t, store.active())
@@ -219,7 +231,7 @@ func TestActiveRoomsExcludeExpiredAndEndedRooms(t *testing.T) {
 
 	first.expires = time.Now().Add(-time.Second)
 
-	require.Equal(t, []roomListing{{ID: second.id, Creator: "Host"}}, store.active())
+	require.Equal(t, []roomListing{{ID: second.id, Creator: "Host", Viewers: 1}}, store.active())
 	store.end(second)
 	require.Empty(t, store.active())
 }
