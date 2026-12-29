@@ -127,3 +127,15 @@ test("a pause cancels the gesture prompt and a new connection starts at its own 
   assert.equal(video.currentTime, 1);
   assert.equal(video.paused, false);
 });
+
+test("a local HLS recovery seek does not move the room or suppress the next user seek", (t) => {
+  const { video, actions, send } = player(t);
+  send(0, 0);
+  video.currentTime = 0.1;
+  video.dispatchEvent(new Event("watch-recovery-seek"));
+  video.dispatchEvent(new Event("seeked"));
+  assert.deepEqual(actions, []);
+  video.currentTime = 42;
+  video.dispatchEvent(new Event("seeked"));
+  assert.deepEqual(actions, [42]);
+});

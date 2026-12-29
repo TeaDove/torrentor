@@ -226,6 +226,7 @@ export function roomPlayback(video, status, join, publish, busy) {
     resetPrompt();
     apply();
   });
+  video.addEventListener("watch-recovery-seek", () => { remoteSeek = true; });
   video.addEventListener("loadedmetadata", () => apply());
   video.addEventListener("watch-source-changed", () => {
     resetPrompt();

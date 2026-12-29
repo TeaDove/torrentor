@@ -300,7 +300,11 @@ function startHLS(Hls, manifest, onError) {
 
   hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => setAudio(audioSelect.value));
   hls.on(Hls.Events.ERROR, (_event, error) => {
-    if (error.fatal) onError("Could not play the prepared video.");
+    if (error.fatal) return onError("Could not play the prepared video.");
+    if (video.seeking && (error.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL ||
+        error.details === Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE)) {
+      video.dispatchEvent(new Event("watch-recovery-seek"));
+    }
   });
   hls.loadSource(manifest);
   hls.attachMedia(video);
