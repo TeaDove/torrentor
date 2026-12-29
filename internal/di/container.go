@@ -69,6 +69,7 @@ func Build(ctx context.Context, config settings.Settings) (*Container, error) {
 	scheduler.Start()
 
 	webPresentation := webapi.NewPresentation(torrentorService, authService, config.SecureCookies, config.BasePath)
+	webPresentation.LimitHLS(ctx, config.UnpackDataDir, config.HLSMbps)
 
 	container := &Container{
 		WebPresentation: webPresentation,

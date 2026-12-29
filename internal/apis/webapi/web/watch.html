@@ -22,6 +22,10 @@
       <div class="watch-player">
         <video {{video_attributes}} data-watch-source="{{watch_source}}" data-watch-clock="{{watch_clock}}"
           data-torrent="{{torrent_hash}}" data-file="{{file_hash}}" controls playsinline tabindex="0"></video>
+        <button id="watch-join-play" class="button primary" type="button" hidden>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4v16l13-8Z"/></svg>
+          Play in sync
+        </button>
         <div class="watch-overlay" hidden>
           <input id="watch-seek" type="range" min="0" max="1" value="0" step="any" aria-label="Seek">
           <div class="watch-actions">

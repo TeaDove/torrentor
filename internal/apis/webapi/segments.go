@@ -115,8 +115,13 @@ func (s *segmentStats) writeVideoSegment(conn *websocket.Conn, path string, chun
 		return errors.Wrap(err, "set segment deadline")
 	}
 
+	var reader io.Reader = file
+	if s.files != nil {
+		reader = s.files.paced(file)
+	}
+
 	if chunked {
-		return s.writeSegmentChunks(conn, file, info.Size())
+		return s.writeSegmentChunks(conn, reader, info.Size())
 	}
 
 	writer, err := conn.NextWriter(websocket.BinaryMessage)
@@ -124,7 +129,7 @@ func (s *segmentStats) writeVideoSegment(conn *websocket.Conn, path string, chun
 		return errors.Wrap(err, "open segment writer")
 	}
 
-	written, err := io.CopyN(writer, file, info.Size())
+	written, err := io.CopyN(writer, reader, info.Size())
 	s.bytes.Add(written)
 
 	if err != nil {
@@ -134,13 +139,13 @@ func (s *segmentStats) writeVideoSegment(conn *websocket.Conn, path string, chun
 	return errors.Wrap(writer.Close(), "finish HLS segment")
 }
 
-func (s *segmentStats) writeSegmentChunks(conn *websocket.Conn, file *os.File, size int64) error {
+func (s *segmentStats) writeSegmentChunks(conn *websocket.Conn, file io.Reader, size int64) error {
 	err := conn.WriteMessage(websocket.TextMessage, strconv.AppendInt(nil, size, 10))
 	if err != nil {
 		return errors.Wrap(err, "send HLS segment length")
 	}
 
-	buffer := make([]byte, 32<<10)
+	buffer := make([]byte, segmentChunk)
 	for size > 0 {
 		chunk := buffer[:min(int64(len(buffer)), size)]
 

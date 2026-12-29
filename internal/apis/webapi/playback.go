@@ -135,7 +135,7 @@ func (r *Presentation) sendPlaybackAsset(c fiber.Ctx, hash metainfo.Hash, pathHa
 		return fiber.ErrNotFound
 	}
 
-	err := c.SendFile(path, fiber.SendFile{ByteRange: true})
+	err := r.segmentStats.sendAsset(c, path)
 	if err != nil {
 		return errors.WithStack(err)
 	}

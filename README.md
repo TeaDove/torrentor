@@ -30,6 +30,10 @@ If a connection fails, playback falls back to HTTP. Downloads always serve the o
 With nginx, use HTTP/1.1 upstream and forward the `Upgrade` and `Connection` headers as described in the
 [nginx WebSocket documentation](https://nginx.org/en/docs/http/websocket.html).
 
+Set `TORRENTOR_HLS_MBPS` to share an outbound bandwidth limit in megabits per second across all HLS viewers.
+The default value of zero disables the limit. The limit covers video and audio segments over HTTP and
+WebSocket. It does not apply to original file downloads or direct playback.
+
 ## Watch Together
 
 Open a video and choose **Watch together**. Signed-in viewers can join from **Rooms** next to **Watch history**.
@@ -42,6 +46,7 @@ Quality, sound and subtitles are personal. Rooms end on service restart or when 
 
 Use **Previous** and **Next** to browse videos in the same torrent in lexicographic path order.
 In a room, these controls switch the video for everyone and pause it at the start. The invitation stays valid.
+If the browser blocks automatic playback, select **Play in sync** to join at the current room position.
 Press **Space** or **K** to play or pause, **J** or **L** to seek five seconds back or forward, and **F** to
 toggle fullscreen. The player controls stay available in fullscreen.
 

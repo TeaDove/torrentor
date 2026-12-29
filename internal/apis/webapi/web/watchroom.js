@@ -152,52 +152,111 @@ function updateParticipants(names) {
   }));
 }
 
-function synchronizeRoom({ video, status, room, copy, end }) {
-  let socket;
-  let changingVideo = false;
+function canCorrect(video, target) {
+  if (video.readyState < 3) return false;
+  const through = Math.min(video.duration, target + 0.35);
+  for (let index = 0; index < video.buffered.length; index++) {
+    const start = video.buffered.start(index);
+    const end = video.buffered.end(index);
+    if (start <= target && end >= through) return true;
+    if (start <= video.currentTime && end - video.currentTime >= 12 && target > end) return true;
+  }
+  return false;
+}
+
+export function roomPlayback(video, status, join, publish, busy) {
   let snapshot;
   let receivedAt = 0;
-  let revision = 0;
-  let pending = 0;
-  let blocked = false;
+  let attempt = 0;
   let remoteSeek = false;
-  let sending = Promise.resolve();
 
-  function applySnapshot() {
-    if (!snapshot || pending || video.dataset.switchingMedia || video.readyState === 0) return;
-    const elapsed = snapshot.playing ? (performance.now() - receivedAt) / 1000 : 0;
-    const target = snapshot.ended ? video.duration : Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
+  function resetPrompt() {
+    attempt++;
+    join.hidden = true;
+    status.textContent = "";
+  }
+
+  function position(now) {
+    if (!snapshot.playing) return snapshot.position;
+    return snapshot.position + (now - receivedAt) * snapshot.rate / 1000;
+  }
+
+  function apply(periodic = false) {
+    if (!snapshot || busy() || video.dataset.switchingMedia || !video.readyState || !join.hidden) return;
+    const target = snapshot.ended ? video.duration : Math.min(position(performance.now()), video.duration);
     const tolerance = snapshot.ended ? 0 : snapshot.playing ? 0.75 : 0.15;
-
-    if (!video.seeking && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance) {
+    if ((!video.seeking || !periodic) && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance &&
+        (!periodic || canCorrect(video, target))) {
       remoteSeek = true;
       video.currentTime = target;
     }
     if (video.playbackRate !== snapshot.rate) video.playbackRate = snapshot.rate;
     if (!snapshot.playing) {
-      blocked = false;
       if (!video.paused) video.pause();
-    } else if (video.paused && target < video.duration && !blocked) {
+    } else if (video.paused && target < video.duration) {
+      const current = ++attempt;
       void video.play().catch((error) => {
-        if (error.name === "NotAllowedError") {
-          blocked = true;
-          status.textContent = "Press play to join.";
-        }
+        if (error.name !== "NotAllowedError" || current !== attempt || !snapshot?.playing ||
+            !video.paused || video.dataset.switchingMedia) return;
+        join.hidden = false;
+        status.textContent = "Press play to join.";
       });
     }
   }
 
-  function publish(event) {
+  function changed(event) {
     if (event.type === "seeked" && remoteSeek) {
       remoteSeek = false;
       return;
     }
-    if (!snapshot || video.dataset.switchingMedia || socket?.readyState !== WebSocket.OPEN) return;
-    if (event.type === "play") blocked = false;
-    if (!pending) {
+    if (!snapshot || video.dataset.switchingMedia) return;
+    if (event.type === "play" && !video.paused) {
+      const joining = !join.hidden;
+      resetPrompt();
+      if (joining && snapshot.playing) return apply();
+    }
+    if (!busy()) {
       if (event.type === "ratechange" && video.playbackRate === snapshot.rate) return;
       if ((event.type === "play" || event.type === "pause") && video.paused === !snapshot.playing) return;
     }
+    publish();
+  }
+
+  join.addEventListener("click", () => {
+    resetPrompt();
+    apply();
+  });
+  video.addEventListener("loadedmetadata", () => apply());
+  video.addEventListener("watch-source-changed", () => {
+    resetPrompt();
+    remoteSeek = false;
+    apply();
+  });
+  for (const event of ["play", "pause", "seeked", "ratechange"]) video.addEventListener(event, changed);
+
+  return (state) => {
+    const now = performance.now();
+    const periodic = state?.playing && snapshot?.playing && state.revision === snapshot.revision;
+    if (periodic) state.position = Math.max(state.position, position(now));
+    if (!state?.playing) resetPrompt();
+    if (!state) remoteSeek = false;
+    snapshot = state;
+    receivedAt = now;
+    apply(periodic);
+  };
+}
+
+function synchronizeRoom({ video, status, room, copy, end }) {
+  let socket;
+  let changingVideo = false;
+  let revision = 0;
+  let pending = 0;
+  let sending = Promise.resolve();
+  const join = document.getElementById("watch-join-play");
+  const receive = roomPlayback(video, status, join, publish, () => pending > 0);
+
+  function publish() {
+    if (socket?.readyState !== WebSocket.OPEN) return;
 
     const playback = {
       file: video.dataset.file,
@@ -215,18 +274,11 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     }).catch(() => connection.close()).finally(() => { pending--; });
   }
 
-  video.addEventListener("loadedmetadata", applySnapshot);
-  video.addEventListener("watch-source-changed", () => {
-    remoteSeek = false;
-    applySnapshot();
-  });
-  for (const event of ["play", "pause", "seeked", "ratechange"]) video.addEventListener(event, publish);
-
   connectRoom({ room, status, copy, end }, (connection, state) => {
     if (changingVideo || state.revision < revision) return;
     if (state.file && state.file !== video.dataset.file) {
       changingVideo = true;
-      snapshot = undefined;
+      receive();
       delete video.dataset.roomRevision;
       video.pause();
       status.textContent = "Changing video…";
@@ -234,16 +286,15 @@ function synchronizeRoom({ video, status, room, copy, end }) {
       return;
     }
     video.dataset.roomRevision = String(state.revision);
-    if (!snapshot) document.dispatchEvent(new Event("room-presence"));
+    if (!socket) document.dispatchEvent(new Event("room-presence"));
     socket = connection;
-    snapshot = state;
-    receivedAt = performance.now();
     revision = state.revision;
     updateParticipants(state.viewers);
-    status.textContent = blocked && state.playing ? "Press play to join." : "";
-    applySnapshot();
+    if (join.hidden) status.textContent = "";
+    receive(state);
   }, () => {
-    snapshot = undefined;
+    socket = undefined;
+    receive();
     delete video.dataset.roomRevision;
     document.dispatchEvent(new Event("room-presence"));
     video.pause();

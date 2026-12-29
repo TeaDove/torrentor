@@ -153,3 +153,57 @@ test("audio and byte ranges stay on HTTP and a socket failure retries the reques
   assert.deepEqual(http, fragments.slice(0, 4).map((frag) => frag.url));
   assert.ok(sockets.every((socket) => socket.readyState === 3));
 });
+
+test("repeated cold seeks send just the final segment on the warm connection", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hls, load, sockets, sent, delivered, http } = player(t);
+  load(0);
+  sockets[0].complete(0);
+  await new Promise(setImmediate);
+  hls.media = { seeking: true, buffered: { length: 0 } };
+  for (let index = 1; index < 8; index++) {
+    const loader = load(index);
+    t.mock.timers.tick(130);
+    loader.abort();
+    loader.destroy();
+  }
+  load(8);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(200);
+  assert.equal(sockets.length, 1);
+  assert.equal(sent.length, 2);
+  assert.ok(sent.at(-1).endsWith("000008.m4s"));
+  sockets[0].complete(8);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [0, 8]);
+  assert.deepEqual(http, []);
+});
+
+test("seeking inside a buffer or to a prefetched segment adds no delay", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hls, load, sent, sockets, delivered } = player(t);
+  load(0);
+  t.mock.timers.tick(2500);
+  sockets[0].complete(0);
+  sockets[1].complete(1);
+  await new Promise(setImmediate);
+  hls.media = { seeking: true, currentTime: 0, buffered: { length: 0 } };
+  load(1);
+  await new Promise(setImmediate);
+  assert.deepEqual(delivered, [0, 1]);
+  hls.media.buffered = { length: 1, start: () => 0, end: () => 4 };
+  load(2);
+  assert.equal(sent.length, 3);
+});
+
+test("leaving the player cancels delayed work without starting a socket or HTTP request", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hls, load, sockets, http } = player(t);
+  hls.media = { seeking: true, buffered: { length: 0 } };
+  load(2).destroy();
+  load(3);
+  hls.destroy();
+  t.mock.timers.tick(5000);
+  assert.equal(sockets.length, 0);
+  assert.deepEqual(http, []);
+});

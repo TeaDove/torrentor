@@ -1,4 +1,5 @@
 const parallelSegments = 4;
+const seekDelay = 180;
 
 class SegmentChannel {
   constructor(endpoint, recordBytes) {
@@ -94,14 +95,17 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
   const channels = Array.from({ length: parallelSegments }, () => new SegmentChannel(endpoint, recordBytes));
   let width = 1;
   let timer;
+  const waits = new Set();
   const clear = () => {
     clearTimeout(timer);
+    for (const wait of waits) clearTimeout(wait);
+    waits.clear();
     width = 1;
     channels.forEach((channel) => channel.clear());
   };
   let disabled = typeof WebSocket === "undefined";
 
-  function prefetch(context) {
+  function prefetchNames(context) {
     const { frag, url } = context;
     if (disabled || frag.type !== "main" || !Number.isInteger(frag.sn)) return;
     const details = hls.levels[frag.level]?.details;
@@ -115,14 +119,14 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
       const name = part.url.slice(directory.length);
       return /^(?:(?:50|80)\/)?segment-video-\d{6,}\.m4s$/.test(name) ? name : null;
     });
-    if (!names[0]) return;
-
-    return schedule(names, frag.duration);
+    if (names[0]) return names;
   }
 
   function schedule(names, duration) {
     for (const channel of channels) {
-      if (channel.name && !names.includes(channel.name)) channel.clear();
+      if (!channel.name || names.includes(channel.name)) continue;
+      if (channel.cancel) channel.clear();
+      else channel.take();
     }
 
     const request = (name) => {
@@ -135,7 +139,7 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
     const current = request(names[0]);
     if (!current) return;
     const result = current.take();
-    if (bufferedSeconds(hls.media) >= 20) width = 1;
+    if (hls.media?.seeking || bufferedSeconds(hls.media) >= 20) width = 1;
     for (let index = 1; index < width; index++) request(names[index]);
 
     if (width < parallelSegments && names[width]) {
@@ -154,13 +158,24 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
 
   class FragmentLoader extends Hls.DefaultConfig.loader {
     load(context, config, callbacks) {
-      const request = prefetch(context);
-      if (!request) return super.load(context, config, callbacks);
+      const names = prefetchNames(context);
+      if (!names) return super.load(context, config, callbacks);
 
       this.context = context;
       this.pending = callbacks;
       this.stats.loading.start = performance.now();
-      request.then((result) => {
+      const start = () => {
+        waits.delete(this.wait);
+        this.wait = null;
+        const request = schedule(names, context.frag.duration);
+        if (!request) {
+          this.pending = null;
+          this.stats.loading.start = 0;
+          return super.load(context, config, callbacks);
+        }
+        request.then(deliver);
+      };
+      const deliver = (result) => {
         if (!this.pending) return;
         this.pending = null;
 
@@ -177,21 +192,34 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
         Object.assign(this.stats.loading, { start, first: end, end });
         callbacks.onProgress?.(this.stats, context, data, null);
         callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
-      });
+      };
+
+      if (hls.media?.seeking && !bufferedSeconds(hls.media) && !channels.some((channel) => channel.name === names[0])) {
+        this.wait = setTimeout(start, seekDelay);
+        waits.add(this.wait);
+      } else {
+        start();
+      }
+    }
+
+    cancelRequest() {
+      this.pending = null;
+      if (this.wait == null) return clear();
+      clearTimeout(this.wait);
+      waits.delete(this.wait);
+      this.wait = null;
     }
 
     abort() {
       if (!this.pending) return super.abort();
       const callbacks = this.pending;
-      this.pending = null;
+      this.cancelRequest();
       this.stats.aborted = true;
-      clear();
       callbacks.onAbort?.(this.stats, this.context, null);
     }
 
     destroy() {
-      if (this.pending) clear();
-      this.pending = null;
+      if (this.pending) this.cancelRequest();
       super.destroy();
     }
   }

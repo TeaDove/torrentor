@@ -9,6 +9,7 @@ import (
 )
 
 type segmentStats struct {
+	files    *segmentFiles
 	active   atomic.Int64
 	opened   atomic.Int64
 	requests atomic.Int64
