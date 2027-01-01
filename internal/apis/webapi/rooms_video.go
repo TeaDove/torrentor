@@ -8,13 +8,15 @@ import (
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 )
 
-func (r *Presentation) roomVideoReady(video roomVideo) error {
-	file, err := r.findRoomVideo(video)
+func (r *Presentation) roomVideoReady(video *roomVideo) error {
+	file, err := r.findRoomVideo(*video)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	if !file.IsMatroskaVideo() {
+	video.title = file.Name
+
+	if file.PlaybackFormat() == "" {
 		return nil
 	}
 
@@ -44,55 +46,58 @@ func (r *Presentation) findRoomVideo(video roomVideo) (*dto.FileEntity, error) {
 	return file, nil
 }
 
-func (r *Presentation) watchRoomVideo(c fiber.Ctx, access roomAccess) error {
-	file, err := r.findRoomVideo(access.room.video)
+func (r *Presentation) changeRoomVideo(c fiber.Ctx) error {
+	type changeRequest struct {
+		File     string  `json:"file"`
+		Revision *uint64 `json:"revision"`
+	}
+
+	request, err := readAuthJSON[changeRequest](c)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	return r.sendWatchVideo(c, file, access)
-}
+	if request.File == "" || request.Revision == nil {
+		return fiber.ErrBadRequest
+	}
 
-func (r *Presentation) roomFile(c fiber.Ctx) error {
-	video := fiber.Locals[roomAccess](c, roomAccessKey{}).room.video
+	room := fiber.Locals[roomAccess](c, roomAccessKey{}).room
+	current := room.currentVideo()
 
-	file, err := r.findRoomVideo(video)
+	if current.pathHash == request.File {
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+
+	file, err := r.findRoomVideo(current)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	return c.SendFile(file.Location(), fiber.SendFile{ByteRange: true})
-}
+	previous, next := adjacentVideos(file)
+	if (previous == nil || previous.PathHash != request.File) && (next == nil || next.PathHash != request.File) {
+		return fiber.ErrConflict
+	}
 
-func (r *Presentation) roomPlayback(c fiber.Ctx) error {
-	video := fiber.Locals[roomAccess](c, roomAccessKey{}).room.video
+	target := roomVideo{hash: current.hash, pathHash: request.File}
 
-	file, err := r.findRoomVideo(video)
+	err = r.roomVideoReady(&target)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	playback, err := r.torrentorService.Playback(file)
-	if err != nil {
-		return playbackError(err)
-	}
-
-	return c.JSON(playbackResponse{Playback: playback})
-}
-
-func (r *Presentation) roomPlaybackAsset(c fiber.Ctx) error {
-	video := fiber.Locals[roomAccess](c, roomAccessKey{}).room.video
-
-	return r.sendPlaybackAsset(c, video.hash, video.pathHash)
-}
-
-func (r *Presentation) roomSubtitle(c fiber.Ctx) error {
-	video := fiber.Locals[roomAccess](c, roomAccessKey{}).room.video
-
-	file, err := r.findRoomVideo(video)
+	err = room.changeVideo(target, *request.Revision)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	return r.sendPlaybackSubtitle(c, file)
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (r *Presentation) watchRoomVideo(c fiber.Ctx, room *watchRoom) error {
+	file, err := r.findRoomVideo(room.currentVideo())
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return r.sendWatchVideo(c, file, room)
 }

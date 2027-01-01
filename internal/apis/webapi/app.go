@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"html/template"
 	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
@@ -22,6 +23,9 @@ type Presentation struct {
 	basePath         string
 	validator        *validator.Validate
 	rooms            roomStore
+	segmentStats     segmentStats
+	tvTemplate       *template.Template
+	tvSegments       *tvCache
 }
 
 func NewPresentation(
@@ -37,6 +41,8 @@ func NewPresentation(
 		basePath:         basePath,
 		validator:        validator.New(validator.WithRequiredStructEnabled()),
 		rooms:            roomStore{rooms: make(map[string]*watchRoom)},
+		tvSegments:       newTVCache(),
+		tvTemplate:       template.Must(template.New("tv").Parse(tvHTML)),
 	}
 }
 
@@ -53,6 +59,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	site := app.Group(r.basePath)
 	r.registerWebRoutes(site)
 	r.registerRoomRoutes(ctx, site)
+	r.segmentStats.start(ctx)
 
 	api := site.Group("/api", r.requireMutationOrigin)
 	api.Post("/login", r.login)
@@ -70,6 +77,7 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 
 	api.Get("/torrents/:infoHash", r.getTorrent)
 	api.Get("/torrents/:infoHash/archive", r.getTorrentArchive)
+	api.Put("/torrents/:infoHash/prepare", r.setTorrentPrepare)
 	api.Put("/torrents/:infoHash/pause", r.setTorrentPaused)
 	api.Put("/torrents/:infoHash/upload/pause", r.setTorrentSeedingPaused)
 	api.Put("/torrents/:infoHash/files/:pathHash/priority", r.setFilePriority)
@@ -77,10 +85,13 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Get("/torrents/:infoHash/files/:pathHash/watch-progress", r.watchProgress)
 	api.Put("/torrents/:infoHash/files/:pathHash/watch-progress", r.saveWatchProgress)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback", r.playbackStatus)
-	api.Put("/torrents/:infoHash/files/:pathHash/playback", r.startPlayback)
+	api.Get("/torrents/:infoHash/files/:pathHash/playback/segments", r.segmentSocket(ctx))
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/choice", r.savePlaybackChoice)
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/subtitle-delay", r.saveSubtitleDelay)
+	api.Get("/torrents/:infoHash/files/:pathHash/playback/tv/:quality/:sound/:track/:asset",
+		sandboxFileResponse, r.tvAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:asset", sandboxFileResponse, r.playbackAsset)
+	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:profile/:asset", sandboxFileResponse, r.playbackAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/subtitles/:subtitleHash",
 		sandboxFileResponse, r.playbackSubtitle)
 	api.Delete("/torrents/:infoHash", r.deleteTorrent)

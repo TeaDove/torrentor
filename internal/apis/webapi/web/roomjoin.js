@@ -1,39 +1,43 @@
 import { appURL } from "./paths.js";
 
-const form = document.getElementById("room-join");
-const nickname = document.getElementById("guest-nickname");
-const button = form.querySelector("button");
 const status = document.getElementById("room-join-status");
-const invitation = new URLSearchParams(location.hash.slice(1)).get("invite");
+let joining = false;
 
-function showError(message) {
-  status.textContent = message;
-  status.hidden = false;
-  status.classList.add("error");
-}
+async function joinRoom() {
+  if (joining) return;
+  const invitation = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (!status.dataset.join) {
+    status.textContent = "This room has ended or expired.";
+    return;
+  }
 
-if (!invitation) {
-  button.disabled = true;
-  showError("Open the invite link from the host to join this room.");
-}
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  button.disabled = true;
-
+  joining = true;
+  status.textContent = "Joining room…";
   try {
-    const response = await fetch(appURL(form.dataset.join), {
+    const response = await fetch(appURL(status.dataset.join), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invitation, nickname: nickname.value }),
+      body: JSON.stringify(invitation ? { invitation } : {}),
     });
-
-    if (response.status === 404) throw new Error("This invitation is invalid or has expired.");
-    if (!response.ok) throw new Error("Could not join the room. Check your nickname and try again.");
-
+    if (response.status === 401) {
+      location.reload();
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(invitation ? "This invitation is invalid or has expired." : "This room is no longer active.");
+    }
+    const delay = Number(response.headers.get("X-Playback-Delay-Ms"));
+    if (Number.isFinite(delay) && delay > 0) {
+      status.textContent = "Joining room in " + Math.ceil(delay / 1000) + " s…";
+      await new Promise((resolve) => setTimeout(resolve, Math.min(delay, 7200)));
+    }
     location.replace(location.pathname);
   } catch (error) {
-    showError(error.message);
-    button.disabled = false;
+    joining = false;
+    status.textContent = error.message;
+    if (invitation !== new URLSearchParams(location.hash.slice(1)).get("invite")) void joinRoom();
   }
-});
+}
+
+window.addEventListener("hashchange", joinRoom);
+void joinRoom();

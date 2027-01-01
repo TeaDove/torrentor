@@ -22,7 +22,7 @@ export async function trackWatchProgress(video, endpoint, request, restore) {
     if (restore && Number.isFinite(video.duration) && resumeAt > 0 && resumeAt + 1 < video.duration) {
       video.currentTime = resumeAt;
     }
-  });
+  }, { once: true });
 
   video.addEventListener("playing", () => { started = true; });
 
@@ -30,7 +30,7 @@ export async function trackWatchProgress(video, endpoint, request, restore) {
     const duration = video.duration;
     const now = performance.now();
 
-    if (!started || video.seeking || !Number.isFinite(duration) || duration <= 0 ||
+    if (video.dataset.switchingMedia || !started || video.seeking || !Number.isFinite(duration) || duration <= 0 ||
         (!force && (video.paused || now - savedAt < checkpointInterval))) return;
 
     const position = video.ended ? duration : Math.min(Math.max(0, video.currentTime), duration);

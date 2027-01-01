@@ -25,8 +25,20 @@ var loginHTML string
 //go:embed web/watch.html
 var watchHTML string
 
+//go:embed web/tv.js
+var tvScript string
+
 //go:embed web/watch.js
 var watchScript string
+
+//go:embed web/player.js
+var playerScript string
+
+//go:embed web/segments.js
+var segmentScript string
+
+//go:embed web/speeds.js
+var speedScript string
 
 //go:embed web/roomjoin.html
 var roomJoinHTML string
@@ -67,16 +79,20 @@ var loginScript string
 //go:embed web/account.js
 var accountScript string
 
+//go:embed web/prepare.js
+var prepareScript string
+
 //go:embed web/paths.js
 var pathsScript string
 
 func (r *Presentation) registerWebRoutes(site fiber.Router) {
-	index := r.serveHTML(indexHTML)
+	index := r.serveIndex()
 	site.Get("/", r.requirePage, index)
 	site.Get("/history", r.requirePage, index)
 	site.Get("/torrents/:infoHash", r.requirePage, index)
 	site.Get("/torrents/:infoHash/watch/:pathHash", r.requirePage, r.watchVideo)
-	site.Get("/login", r.serveHTML(loginHTML))
+	site.Get("/login", r.loginPage)
+	site.Post("/logout", r.requireMutationOrigin, r.logoutForm)
 
 	site.Get("/assets/torrentor.css", serveWebAsset("text/css; charset=utf-8", stylesheet))
 	site.Get("/assets/auth.css", serveWebAsset("text/css; charset=utf-8", authStyles))
@@ -84,7 +100,12 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/login.js", serveWebScript(loginScript))
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
+	site.Get("/assets/prepare.js", serveWebScript(prepareScript))
+	site.Get("/assets/tv.js", serveWebScript(tvScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
+	site.Get("/assets/player.js", serveWebScript(playerScript))
+	site.Get("/assets/segments.js", serveWebScript(segmentScript))
+	site.Get("/assets/speeds.js", serveWebScript(speedScript))
 	site.Get("/assets/roomjoin.js", serveWebScript(roomJoinScript))
 	site.Get("/assets/watchroom.js", serveWebScript(watchRoomScript))
 	site.Get("/assets/watchhistory.js", serveWebScript(watchHistoryScript))
@@ -93,10 +114,14 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/hls.LICENSE", serveWebAsset("text/plain; charset=utf-8", hlsLicense+"\n"+apacheLicense))
 }
 
-func (r *Presentation) serveHTML(document string) fiber.Handler {
-	document = r.renderHTML(document)
+func (r *Presentation) serveIndex() fiber.Handler {
+	document := r.renderHTML(indexHTML)
 
 	return func(c fiber.Ctx) error {
+		if tvClass(c) != "" {
+			return r.tvLibrary(c)
+		}
+
 		return sendHTML(c, document)
 	}
 }
@@ -112,7 +137,11 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 		return errors.WithStack(err)
 	}
 
-	return r.sendWatchVideo(c, file, roomAccess{signedIn: true})
+	if tvClass(c) != "" {
+		return r.tvWatch(c, file)
+	}
+
+	return r.sendWatchVideo(c, file, nil)
 }
 
 func validateWatchFile(file *dto.FileEntity) error {
@@ -127,32 +156,63 @@ func validateWatchFile(file *dto.FileEntity) error {
 	return nil
 }
 
-func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, access roomAccess) error {
+func adjacentVideos(current *dto.FileEntity) (*dto.FileEntity, *dto.FileEntity) {
+	var previous *dto.FileEntity
+
+	for _, file := range current.Torrent.FlatFiles() {
+		if !file.IsVideo() {
+			continue
+		}
+
+		if file.Path > current.Path {
+			return previous, file
+		}
+
+		if file.Path < current.Path {
+			previous = file
+		}
+	}
+
+	return previous, nil
+}
+
+func navigationAttributes(file *dto.FileEntity) string {
+	if file == nil {
+		return "disabled"
+	}
+
+	if !file.Completed {
+		return `disabled title="Waiting for download · ` + html.EscapeString(file.Name) + `"`
+	}
+
+	return `data-file="` + html.EscapeString(file.PathHash) + `" title="` + html.EscapeString(file.Name) + `"`
+}
+
+func (r *Presentation) sendWatchVideo(c fiber.Ctx, file *dto.FileEntity, room *watchRoom) error {
 	detail := "torrents/" + file.Torrent.InfoHash.String()
 	media := "api/" + detail + "/files/" + file.PathHash
 	progress, hash, pathHash := media+"/watch-progress", file.Torrent.InfoHash.String(), file.PathHash
-	linksHidden, header, accountScriptTag := "", headerHTML, "<script type=\"module\" src=\"assets/account.js\"></script>"
 
-	if !access.signedIn {
-		media = access.room.path() + "/file"
-		progress, hash, pathHash, detail = "", "", "", ""
-		linksHidden, accountScriptTag = "hidden", ""
-		header = "<header class=\"site-header\"><div class=\"shell site-toolbar\"><strong>Torrentor</strong></div></header>"
+	previous, next := adjacentVideos(file)
+	navigation := ""
+
+	if previous == nil && next == nil {
+		navigation = "hidden"
 	}
 
 	document := r.renderHTML(
 		watchHTML,
+		"{{navigation}}", navigation,
+		"{{previous_video}}", navigationAttributes(previous),
+		"{{next_video}}", navigationAttributes(next),
 		"{{video_title}}", html.EscapeString(file.Name),
 		"{{download_source}}", html.EscapeString(media),
-		"{{video_attributes}}", watchVideoAttributes(file, media, access),
+		"{{video_attributes}}", watchVideoAttributes(file, media, room),
 		"{{watch_source}}", html.EscapeString(progress),
 		"{{watch_clock}}", strconv.FormatInt(time.Now().UnixMilli(), 10),
 		"{{torrent_page}}", html.EscapeString(detail),
 		"{{torrent_hash}}", html.EscapeString(hash),
 		"{{file_hash}}", html.EscapeString(pathHash),
-		"{{account_links_hidden}}", linksHidden,
-		"{{watch_header}}", header,
-		"{{account_script}}", accountScriptTag,
 	)
 
 	return sendHTML(c, document)
@@ -164,26 +224,20 @@ func (r *Presentation) renderHTML(document string, values ...string) string {
 	return strings.NewReplacer(values...).Replace(document)
 }
 
-func watchVideoAttributes(file *dto.FileEntity, media string, access roomAccess) string {
-	name, source := "media", media
+func watchVideoAttributes(file *dto.FileEntity, media string, room *watchRoom) string {
+	source := media + "/playback"
 
-	if file.IsMatroskaVideo() {
-		name, source = "playback", media+"/playback"
-
-		if !access.signedIn {
-			source = access.room.path() + "/playback"
-		}
+	attributes := "data-playback=\"" + html.EscapeString(source) + "\""
+	if file.PlaybackFormat() == "" {
+		attributes += " data-media=\"" + html.EscapeString(media) + "\""
 	}
 
-	attributes := "data-" + name + "=\"" + html.EscapeString(source) + "\""
-	if access.room == nil {
+	if room == nil {
 		return attributes + " autoplay"
 	}
 
-	attributes += " data-room=\"" + html.EscapeString(access.room.path()) + "\""
-	if access.host {
-		attributes += " data-invitation=\"" + html.EscapeString(access.room.invitation) + "\""
-	}
+	attributes += " data-room=\"" + html.EscapeString(room.path()) + "\""
+	attributes += " data-invitation=\"" + html.EscapeString(room.invitation) + "\""
 
 	return attributes
 }

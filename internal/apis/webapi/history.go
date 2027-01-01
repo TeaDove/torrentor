@@ -26,15 +26,17 @@ func (r *Presentation) watchHistory(c fiber.Ctx) error {
 
 	type historyEntry struct {
 		authservice.WatchEntry
-		Available bool `json:"available"`
+		Available   bool `json:"available"`
+		HasEpisodes bool `json:"hasEpisodes"`
 	}
 
 	entries := make([]historyEntry, 0, len(history))
 
 	for _, entry := range history {
 		entries = append(entries, historyEntry{
-			WatchEntry: entry,
-			Available:  available[entry.TorrentHash][entry.PathHash],
+			WatchEntry:  entry,
+			Available:   available[entry.TorrentHash][entry.PathHash],
+			HasEpisodes: len(available[entry.TorrentHash]) > 1,
 		})
 	}
 

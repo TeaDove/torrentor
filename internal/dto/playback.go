@@ -16,10 +16,34 @@ type MediaTrack struct {
 }
 
 type PlaybackMedia struct {
+	PrepareMillis int64 `json:"prepareMillis,omitempty"`
+
 	Audio     []MediaTrack `json:"audio"`
 	Subtitles []MediaTrack `json:"subtitles"`
 }
 
-func (r *FileEntity) IsMatroskaVideo() bool {
-	return r.Mimetype == MatroskaMimeType || (r.IsVideo() && strings.EqualFold(filepath.Ext(r.Name), ".mkv"))
+func (r *FileEntity) PlaybackFormat() string {
+	if r.Mimetype == MatroskaMimeType {
+		return "matroska"
+	}
+
+	if !r.IsVideo() {
+		return ""
+	}
+
+	switch strings.ToLower(filepath.Ext(r.Name)) {
+	case ".mkv":
+		return "matroska"
+	case ".avi":
+		return "avi"
+	default:
+		return ""
+	}
+}
+
+type PrepareOptions struct {
+	Original bool `json:"original"`
+	Reduced  bool `json:"reduced"`
+	Saver    bool `json:"saver"`
+	Mono     bool `json:"mono"`
 }

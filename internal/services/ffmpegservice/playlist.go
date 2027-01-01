@@ -17,59 +17,67 @@ import (
 )
 
 func writeMasterPlaylist(directory string, audio []dto.MediaTrack) error {
-	videoRate, err := playlistPeakRate(directory, videoPlaylist)
+	playlist, err := MasterPlaylist(directory, "", "", audio)
 	if err != nil {
-		return errors.Wrap(err, "measure video bandwidth")
+		return errors.Wrap(err, "build HLS master")
 	}
 
-	codec, err := h264PlaylistCodec(directory)
+	err = os.WriteFile(filepath.Join(directory, "master.m3u8"), playlist, 0o600)
+
+	return errors.Wrap(err, "write HLS master")
+}
+
+func MasterPlaylist(directory, video, audio string, tracks []dto.MediaTrack) ([]byte, error) {
+	videoDirectory := filepath.Join(directory, video)
+
+	videoInfo, err := readMediaPlaylist(videoDirectory, videoPlaylist)
 	if err != nil {
-		return errors.Wrap(err, "read video codec")
+		return nil, errors.Wrap(err, "measure video bandwidth")
+	}
+
+	codec, err := h264PlaylistCodec(videoDirectory)
+	if err != nil {
+		return nil, errors.Wrap(err, "read video codec")
 	}
 
 	var playlist strings.Builder
 
 	playlist.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 
-	audioRate, err := addAudioRenditions(&playlist, directory, audio)
+	audioRate, err := addAudioRenditions(&playlist, directory, audio, tracks)
 	if err != nil {
-		return errors.Wrap(err, "add audio renditions")
+		return nil, errors.Wrap(err, "add audio renditions")
 	}
 
-	if len(audio) > 0 {
+	if len(tracks) > 0 {
 		codec += ",mp4a.40.2"
 	}
 
-	fmt.Fprintf(&playlist, "#EXT-X-STREAM-INF:BANDWIDTH=%d,CODECS=%q", videoRate+audioRate, codec)
+	fmt.Fprintf(&playlist, "#EXT-X-STREAM-INF:BANDWIDTH=%d,CODECS=%q", videoInfo.peak+audioRate, codec)
 
-	if len(audio) > 0 {
+	if len(tracks) > 0 {
 		playlist.WriteString(",AUDIO=\"sound\"")
 	}
 
-	fmt.Fprintf(&playlist, "\n%s\n", videoPlaylist)
+	fmt.Fprintf(&playlist, "\n%s\n", filepath.ToSlash(filepath.Join(video, videoPlaylist)))
 
-	err = os.WriteFile(filepath.Join(directory, "master.m3u8"), []byte(playlist.String()), 0o600)
-	if err != nil {
-		return errors.Wrap(err, "write HLS master")
-	}
-
-	return nil
+	return []byte(playlist.String()), nil
 }
 
-func addAudioRenditions(playlist *strings.Builder, directory string, tracks []dto.MediaTrack) (int64, error) {
+func addAudioRenditions(playlist *strings.Builder, directory, audio string, tracks []dto.MediaTrack) (int64, error) {
 	var peak int64
 
 	defaultWritten := false
 
 	for _, track := range tracks {
-		filename := "audio-" + track.ID + ".m3u8"
+		filename := filepath.Join(audio, "audio-"+track.ID+".m3u8")
 
-		rate, err := playlistPeakRate(directory, filename)
+		info, err := readMediaPlaylist(directory, filename)
 		if err != nil {
 			return 0, errors.Wrap(err, "measure audio bandwidth")
 		}
 
-		peak = max(peak, rate)
+		peak = max(peak, info.peak)
 
 		name := "Audio " + track.ID
 		if title := cleanHLSLabel(track.Title); title != "" {
@@ -89,7 +97,7 @@ func addAudioRenditions(playlist *strings.Builder, directory string, tracks []dt
 			fmt.Fprintf(playlist, ",LANGUAGE=%q", track.Language)
 		}
 
-		fmt.Fprintf(playlist, ",URI=%q\n", filename)
+		fmt.Fprintf(playlist, ",URI=%q\n", filepath.ToSlash(filename))
 	}
 
 	return peak, nil
@@ -119,21 +127,28 @@ func h264PlaylistCodec(directory string) (string, error) {
 	return fmt.Sprintf("avc1.%x", content[index+5:index+8]), nil
 }
 
-func playlistPeakRate(directory, filename string) (int64, error) {
+type mediaPlaylist struct {
+	peak      int64
+	bytes     int64
+	duration  float64
+	keyframes []string
+}
+
+func readMediaPlaylist(directory, filename string) (mediaPlaylist, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return 0, errors.Wrap(err, "open HLS directory")
+		return mediaPlaylist{}, errors.Wrap(err, "open HLS directory")
 	}
 
 	defer func() { _ = root.Close() }()
 
 	content, err := root.ReadFile(filename)
 	if err != nil {
-		return 0, errors.Wrap(err, "read media playlist")
+		return mediaPlaylist{}, errors.Wrap(err, "read media playlist")
 	}
 
 	var (
-		peak     int64
+		playlist mediaPlaylist
 		duration float64
 	)
 
@@ -148,31 +163,34 @@ func playlistPeakRate(directory, filename string) (int64, error) {
 
 			duration, err = strconv.ParseFloat(value, 64)
 			if err != nil {
-				return 0, errors.Wrap(err, "parse HLS segment duration")
+				return mediaPlaylist{}, errors.Wrap(err, "parse HLS segment duration")
 			}
 		case line != "" && !strings.HasPrefix(line, "#"):
-			if duration <= 0 || !filepath.IsLocal(line) {
-				return 0, errors.New("invalid HLS segment")
+			if duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) || !filepath.IsLocal(line) {
+				return mediaPlaylist{}, errors.New("invalid HLS segment")
 			}
 
 			info, err := root.Stat(line)
 			if err != nil {
-				return 0, errors.Wrap(err, "stat HLS segment")
+				return mediaPlaylist{}, errors.Wrap(err, "stat HLS segment")
 			}
 
-			peak = max(peak, int64(math.Ceil(float64(info.Size())*8/duration)))
+			playlist.peak = max(playlist.peak, int64(math.Ceil(float64(info.Size())*8/duration)))
+			playlist.bytes += info.Size()
+			playlist.keyframes = append(playlist.keyframes, strconv.FormatFloat(playlist.duration, 'f', 6, 64))
+			playlist.duration += duration
 			duration = 0
 		}
 	}
 
 	err = lines.Err()
 	if err != nil {
-		return 0, errors.Wrap(err, "scan media playlist")
+		return mediaPlaylist{}, errors.Wrap(err, "scan media playlist")
 	}
 
-	if peak == 0 {
-		return 0, errors.New("media playlist has no segments")
+	if playlist.peak == 0 {
+		return mediaPlaylist{}, errors.New("media playlist has no segments")
 	}
 
-	return peak, nil
+	return playlist, nil
 }

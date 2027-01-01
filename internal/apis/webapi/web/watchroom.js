@@ -18,11 +18,12 @@ export function setupWatchTogether(video) {
   const panel = document.getElementById("watch-room");
   const status = document.getElementById("watch-room-status");
   const create = document.getElementById("watch-together");
+  setupNavigation(video, status);
 
   if (!video.dataset.room) {
     if (!video.dataset.torrent) return;
 
-    video.addEventListener("loadedmetadata", () => { create.hidden = false; });
+    video.addEventListener("loadedmetadata", () => { create.hidden = Boolean(video.dataset.room); });
     create.addEventListener("click", async () => {
       create.disabled = true;
 
@@ -34,184 +35,307 @@ export function setupWatchTogether(video) {
         }));
 
         if (!response.ok) throw new Error("Could not create a room. Try again when the video is ready.");
-        const { path } = await response.json();
-        location.assign(appURL(path));
+        const { path, invitation } = await response.json();
+        if (!invitation) return location.assign(appURL(path));
+        history.replaceState(null, "", appURL(path));
+        video.pause();
+        video.autoplay = false;
+        video.dataset.room = path;
+        video.dataset.invitation = invitation;
+        create.hidden = true;
+        showRoom(video, panel, status);
       } catch (error) {
-        panel.hidden = false;
-        status.textContent = error.message;
+        const feedback = document.getElementById("watch-status");
+        feedback.hidden = false;
+        feedback.textContent = error.message;
         create.disabled = false;
       }
     });
     return;
   }
 
-  panel.hidden = false;
-  const room = appURL(video.dataset.room);
-  const host = Boolean(video.dataset.invitation);
-  const join = document.getElementById("watch-join-playback");
-  const link = document.getElementById("watch-invite-url");
-  const copy = document.getElementById("watch-copy-invite");
-  const end = document.getElementById("watch-end-room");
-
-  if (host) setupHosting(room, video.dataset.invitation, link, copy, end, status);
-
-  synchronizeRoom({ video, status, join, host, room, link, copy, end });
+  showRoom(video, panel, status);
 }
 
-function setupHosting(room, invitation, link, copy, end, status) {
-  const invite = new URL(room, location.origin);
-  invite.hash = new URLSearchParams({ invite: invitation });
-  link.value = invite.href;
-  document.getElementById("watch-invite").hidden = false;
-  copy.hidden = false;
-  end.hidden = false;
+function setupNavigation(video, status) {
+  const buttons = document.querySelectorAll(".watch-navigation button[data-file]");
+  for (const button of buttons) {
+    button.addEventListener("click", async () => {
+      const file = button.dataset.file;
+      if (!video.dataset.room) {
+        location.assign(appURL("torrents/" + video.dataset.torrent + "/watch/" + file));
+        return;
+      }
 
+      if (!video.dataset.roomRevision) return;
+      for (const item of buttons) item.disabled = true;
+      try {
+        const response = await roomRequest(appURL(video.dataset.room + "/video"),
+          jsonRequest("PUT", { file, revision: Number(video.dataset.roomRevision) }));
+        if (response.status === 409) throw new Error("The room changed or this video is not ready yet. Try again.");
+        if (!response.ok) throw new Error("Could not change the video.");
+      } catch (error) {
+        status.textContent = error.message;
+        for (const item of buttons) item.disabled = false;
+      }
+    });
+  }
+}
+
+function showRoom(video, panel, status) {
+  panel.hidden = false;
+  const room = appURL(video.dataset.room);
+  const copy = document.getElementById("watch-copy-invite");
+  const end = document.getElementById("watch-end-room");
+  const invite = new URL(room, location.origin);
+  invite.hash = new URLSearchParams({ invite: video.dataset.invitation });
+  if (location.hash) history.replaceState(null, "", location.pathname);
+
+  let resetCopy;
   copy.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(link.value);
+      await navigator.clipboard.writeText(invite.href);
       copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
     } catch {
-      link.select();
+      copy.textContent = "Copy failed";
     }
+    clearTimeout(resetCopy);
+    resetCopy = setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
   });
 
-  end.addEventListener("click", async () => {
-    end.disabled = true;
+  setupExit(video, room, status, end);
+  synchronizeRoom({ video, status, room, copy, end });
+}
+
+function setupExit(video, room, status, end) {
+  const prompt = document.getElementById("confirm-end");
+  const confirm = document.getElementById("confirm-end-room");
+  const cancel = document.getElementById("cancel-end");
+  const leave = document.getElementById("watch-leave-room");
+  const solo = appURL("torrents/" + video.dataset.torrent + "/watch/" + video.dataset.file);
+  leave.addEventListener("click", () => location.replace(solo));
+  end.addEventListener("click", () => {
+    end.hidden = true;
+    prompt.hidden = false;
+    cancel.focus();
+  });
+  cancel.addEventListener("click", () => {
+    prompt.hidden = true;
+    end.hidden = false;
+    end.focus();
+  });
+  prompt.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") cancel.click();
+  });
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = cancel.disabled = leave.disabled = true;
     try {
       const response = await roomRequest(room, { method: "DELETE" });
       if (!response.ok) throw new Error("Could not end the room. Try again.");
-      const video = document.querySelector("video");
-      location.replace(appURL("torrents/" + video.dataset.torrent + "/watch/" + video.dataset.file));
+      location.replace(solo);
     } catch (error) {
       status.textContent = error.message;
-      end.disabled = false;
+      confirm.disabled = cancel.disabled = leave.disabled = false;
     }
   });
 }
 
-function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
-  const url = new URL(room + "/sync", location.origin);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  let socket;
+function updateParticipants(names) {
+  const list = document.getElementById("room-participants");
+  if (list.children.length === names.length &&
+      names.every((name, index) => list.children[index].textContent === name)) return;
+  document.getElementById("room-count").textContent = names.length;
+  list.replaceChildren(...names.map((name) => {
+    const item = document.createElement("li");
+    item.textContent = name;
+    return item;
+  }));
+}
+
+function canCorrect(video, target) {
+  if (video.readyState < 3) return false;
+  const through = Math.min(video.duration, target + 0.35);
+  for (let index = 0; index < video.buffered.length; index++) {
+    const start = video.buffered.start(index);
+    const end = video.buffered.end(index);
+    if (start <= target && end >= through) return true;
+    if (start <= video.currentTime && end - video.currentTime >= 12 && target > end) return true;
+  }
+  return false;
+}
+
+export function roomPlayback(video, status, join, publish, busy) {
   let snapshot;
   let receivedAt = 0;
-  let revision = 0;
-  let joined = host;
-  let hostReady = false;
-  let ended = false;
-  let sending = Promise.resolve();
-  let reconnectDelay = 500;
-  let reconnectTimer;
+  let attempt = 0;
+  let remoteSeek = false;
 
-  if (host) video.controls = false;
+  function resetPrompt() {
+    attempt++;
+    join.hidden = true;
+    status.textContent = "";
+  }
 
-  function applySnapshot() {
-    if (!snapshot || video.readyState === 0 || !joined || (host && hostReady)) return;
+  function position(now) {
+    if (!snapshot.playing) return snapshot.position;
+    return snapshot.position + (now - receivedAt) * snapshot.rate / 1000;
+  }
 
-    const elapsed = snapshot.playing ? (performance.now() - receivedAt) / 1000 : 0;
-    const target = Math.min(snapshot.position + elapsed * snapshot.rate, video.duration);
-    const tolerance = snapshot.playing ? 0.6 : 0.15;
-
-    if (Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance && !video.seeking) {
+  function apply(periodic = false) {
+    if (!snapshot || busy() || video.dataset.switchingMedia || !video.readyState || !join.hidden) return;
+    const target = snapshot.ended ? video.duration : Math.min(position(performance.now()), video.duration);
+    const tolerance = snapshot.ended ? 0 : snapshot.playing ? 0.75 : 0.15;
+    if ((!video.seeking || !periodic) && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance &&
+        (!periodic || canCorrect(video, target))) {
+      remoteSeek = true;
       video.currentTime = target;
     }
-
     if (video.playbackRate !== snapshot.rate) video.playbackRate = snapshot.rate;
-    if (!snapshot.playing && !video.paused) video.pause();
-
-    if (host) {
-      hostReady = true;
-      video.controls = true;
-    }
-
-    if (snapshot.playing && video.paused && target < video.duration) {
+    if (!snapshot.playing) {
+      if (!video.paused) video.pause();
+    } else if (video.paused && target < video.duration) {
+      const current = ++attempt;
       void video.play().catch((error) => {
-        if (error.name === "NotAllowedError" && !host) {
-          joined = false;
-          join.hidden = false;
-        }
+        if (error.name !== "NotAllowedError" || current !== attempt || !snapshot?.playing ||
+            !video.paused || video.dataset.switchingMedia) return;
+        join.hidden = false;
+        status.textContent = "Press play to join.";
       });
     }
   }
 
-  function publish(event) {
-    if (!hostReady || socket?.readyState !== WebSocket.OPEN) return;
+  function changed(event) {
+    if (event.type === "seeked" && remoteSeek) {
+      remoteSeek = false;
+      return;
+    }
+    if (!snapshot || video.dataset.switchingMedia) return;
+    if (event.type === "play" && !video.paused) {
+      const joining = !join.hidden;
+      resetPrompt();
+      if (joining && snapshot.playing) return apply();
+    }
+    if (!busy()) {
+      if (event.type === "ratechange" && video.playbackRate === snapshot.rate) return;
+      if ((event.type === "play" || event.type === "pause") && video.paused === !snapshot.playing) return;
+    }
+    publish();
+  }
 
-    const playing = event !== "waiting" && !video.paused && !video.ended &&
-      (event === "playing" || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
-    const playback = { position: video.currentTime, playing, rate: video.playbackRate };
+  join.addEventListener("click", () => {
+    resetPrompt();
+    apply();
+  });
+  video.addEventListener("watch-recovery-seek", () => { remoteSeek = true; });
+  video.addEventListener("loadedmetadata", () => apply());
+  video.addEventListener("watch-source-changed", () => {
+    resetPrompt();
+    remoteSeek = false;
+    apply();
+  });
+  for (const event of ["play", "pause", "seeked", "ratechange"]) video.addEventListener(event, changed);
 
+  return (state) => {
+    const now = performance.now();
+    const periodic = state?.playing && snapshot?.playing && state.revision === snapshot.revision;
+    if (periodic) state.position = Math.max(state.position, position(now));
+    if (!state?.playing) resetPrompt();
+    if (!state) remoteSeek = false;
+    snapshot = state;
+    receivedAt = now;
+    apply(periodic);
+  };
+}
+
+function synchronizeRoom({ video, status, room, copy, end }) {
+  let socket;
+  let changingVideo = false;
+  let revision = 0;
+  let pending = 0;
+  let sending = Promise.resolve();
+  const join = document.getElementById("watch-join-play");
+  const receive = roomPlayback(video, status, join, publish, () => pending > 0);
+
+  function publish() {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+
+    const playback = {
+      file: video.dataset.file,
+      position: video.currentTime, playing: !video.paused && !video.ended, ended: video.ended, rate: video.playbackRate,
+    };
     const connection = socket;
+    pending++;
     sending = sending.then(async () => {
-      if (!hostReady || connection !== socket || socket.readyState !== WebSocket.OPEN) return;
-
+      if (changingVideo || connection !== socket || connection.readyState !== WebSocket.OPEN) return;
       const nextRevision = revision + 1;
-
       const response = await roomRequest(room + "/state",
         jsonRequest("PUT", { ...playback, revision: nextRevision }));
       if (!response.ok) throw new Error("Could not update the room.");
       revision = Math.max(revision, nextRevision);
-    }).catch(() => connection.close());
+    }).catch(() => connection.close()).finally(() => { pending--; });
   }
+
+  connectRoom({ room, status, copy, end }, (connection, state) => {
+    if (changingVideo || state.revision < revision) return;
+    if (state.file && state.file !== video.dataset.file) {
+      changingVideo = true;
+      receive();
+      delete video.dataset.roomRevision;
+      video.pause();
+      status.textContent = "Changing video…";
+      setTimeout(() => location.reload(), state.delayMs ?? 0);
+      return;
+    }
+    video.dataset.roomRevision = String(state.revision);
+    if (!socket) document.dispatchEvent(new Event("room-presence"));
+    socket = connection;
+    revision = state.revision;
+    updateParticipants(state.viewers);
+    if (join.hidden) status.textContent = "";
+    receive(state);
+  }, () => {
+    socket = undefined;
+    receive();
+    delete video.dataset.roomRevision;
+    document.dispatchEvent(new Event("room-presence"));
+    video.pause();
+  });
+}
+
+function connectRoom({ room, status, copy, end }, receive, disconnect) {
+  const url = new URL(room + "/sync", location.origin);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  let socket;
+  let ended = false;
+  let reconnectDelay = 500;
+  let reconnectTimer;
 
   function connect() {
     if (ended) return;
-
-    status.textContent = "Connecting to room…";
+    status.textContent = "Connecting…";
     socket = new WebSocket(url);
     socket.addEventListener("message", (event) => {
-      snapshot = JSON.parse(event.data);
-      receivedAt = performance.now();
-      revision = Math.max(revision, snapshot.revision);
       reconnectDelay = 500;
-      const message = host
-        ? (snapshot.viewers.length ? "Watching with " + snapshot.viewers.join(", ") : "Waiting for viewers…")
-        : "Playback is controlled by the host.";
-      if (status.textContent !== message) status.textContent = message;
-      if (!joined) join.hidden = false;
-      applySnapshot();
+      receive(socket, JSON.parse(event.data));
     });
 
     socket.addEventListener("close", async (event) => {
-      snapshot = undefined;
-      hostReady = false;
-      if (host) video.controls = false;
-      video.pause();
-
+      disconnect();
       if (ended) return;
       if (event.code === 1000 || await roomUnavailable(room)) {
         ended = true;
         status.textContent = "This room has ended or expired.";
-        join.hidden = true;
+        updateParticipants([]);
         copy.disabled = true;
-        link.disabled = true;
         end.disabled = true;
+        document.getElementById("confirm-end").hidden = true;
         return;
       }
 
-      status.textContent = event.code === 1013 ? "Room is full. Retrying…" : "Connection lost. Reconnecting…";
+      status.textContent = event.code === 1013 ? "Room full. Retrying…" : "Reconnecting…";
       reconnectTimer = setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 5000);
     });
-  }
-
-  join.addEventListener("click", () => {
-    joined = true;
-    join.hidden = true;
-    applySnapshot();
-  });
-
-  video.addEventListener("loadedmetadata", applySnapshot);
-
-  if (host) {
-    for (const event of ["playing", "pause", "ended", "seeked", "ratechange", "waiting"]) {
-      video.addEventListener(event, () => publish(event));
-    }
-  } else {
-    for (const event of ["canplay", "play", "pause", "seeked", "ratechange"]) {
-      video.addEventListener(event, applySnapshot);
-    }
   }
 
   window.addEventListener("pagehide", (event) => {
@@ -226,7 +350,7 @@ function synchronizeRoom({ video, status, join, host, room, link, copy, end }) {
 
 async function roomUnavailable(room) {
   try {
-    const response = await fetch(room + "/access");
+    const response = await roomRequest(room + "/access");
     return response.status === 403 || response.status === 404;
   } catch {
     return false;

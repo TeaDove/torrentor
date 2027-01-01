@@ -1,4 +1,6 @@
 import { appURL, currentRoute, goToLogin } from "./paths.js";
+import { playbackTime } from "./player.js";
+import { prepareEstimate } from "./prepare.js";
 
 const byId = (id) => document.getElementById(id);
 
@@ -23,6 +25,115 @@ function bytes(value) {
   const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value / 1024 ** unit);
   return amount + " " + units[unit];
 }
+
+function totalSize(entry) {
+  return entry.size + (entry.preparedSize ?? 0);
+}
+
+function storageSize(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const unit = Math.min(units.length - 1, Math.floor(Math.log10(Math.max(1, value)) / 3));
+  const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value / 1000 ** unit);
+  return amount + " " + units[unit];
+}
+
+function storageTotal(value, pending) {
+  return (pending ? "≥ " : "") + storageSize(value);
+}
+
+const sizeBreakdown = byId("size-breakdown");
+let sizeAnchor;
+
+function hideSizeBreakdown() {
+  sizeAnchor?.removeAttribute("aria-describedby");
+  sizeAnchor = undefined;
+  sizeBreakdown.hidden = true;
+}
+
+function showSizeBreakdown(anchor) {
+  if (sizeAnchor !== anchor) hideSizeBreakdown();
+
+  sizeAnchor = anchor;
+  const { storageOriginal, storagePrepared, storageAvailable, storagePending } = anchor.dataset;
+  const original = Number(storageOriginal);
+  const prepared = Number(storagePrepared);
+  const pending = storagePending === "true";
+  const entries = [
+    ["Original", storageSize(original)],
+    ["Prepared", pending ? "Measuring…" : storageSize(prepared)],
+    ["Total", storageTotal(original + prepared, pending)],
+  ];
+  if (storageAvailable !== undefined) entries.push(["Available space", storageSize(Number(storageAvailable))]);
+
+  sizeBreakdown.replaceChildren(...entries.map(([label, amount]) => {
+    const row = node("div");
+    row.append(node("span", label), node("strong", amount));
+    return row;
+  }));
+
+  sizeBreakdown.hidden = false;
+  anchor.setAttribute("aria-describedby", sizeBreakdown.id);
+
+  const rect = anchor.getBoundingClientRect();
+  const width = sizeBreakdown.offsetWidth;
+  const height = sizeBreakdown.offsetHeight;
+  const below = rect.bottom + 5;
+  sizeBreakdown.style.left = Math.max(6, Math.min(rect.left, document.documentElement.clientWidth - width - 6)) + "px";
+  sizeBreakdown.style.top = (below + height <= innerHeight ? below : Math.max(6, rect.top - height - 5)) + "px";
+}
+
+function describeSize(anchor, original, prepared, pending, available) {
+  anchor.dataset.storageOriginal = original;
+  anchor.dataset.storagePrepared = prepared;
+  anchor.dataset.storagePending = Boolean(pending);
+  if (Number.isFinite(available)) anchor.dataset.storageAvailable = available;
+  else delete anchor.dataset.storageAvailable;
+
+  anchor.onpointerenter = () => showSizeBreakdown(anchor);
+  anchor.onpointerleave = () => {
+    if (sizeAnchor === anchor && document.activeElement !== anchor) hideSizeBreakdown();
+  };
+  anchor.onfocus = () => showSizeBreakdown(anchor);
+  anchor.onblur = () => {
+    if (sizeAnchor === anchor && !anchor.matches(":hover")) hideSizeBreakdown();
+  };
+  anchor.onkeydown = (event) => {
+    if (event.key === "Escape" && sizeAnchor === anchor) hideSizeBreakdown();
+  };
+
+  if (sizeAnchor === anchor) showSizeBreakdown(anchor);
+}
+
+function sizeValue(entry, pending = entry.preparedSizePending) {
+  const value = node("span", storageTotal(totalSize(entry), pending), "storage-value");
+  value.tabIndex = 0;
+  describeSize(value, entry.size, entry.preparedSize ?? 0, pending);
+  return value;
+}
+
+function renderPrepareStats(target, prepare) {
+  const running = prepare?.running ?? 0;
+  const remaining = running + (prepare?.queued ?? 0);
+  const estimate = prepareEstimate(prepare?.percent, prepare?.etaSeconds);
+  const errors = [];
+  if (prepare?.failed) errors.push(prepare.failed + " failed");
+  if (prepare?.blocked) errors.push(prepare.blocked + " blocked");
+
+  target.replaceChildren();
+  if (remaining || prepare?.percent !== 100) {
+    target.append(node("span", running + " running · " + remaining + " left"));
+  }
+  if (estimate || remaining) {
+    const pending = remaining && !Number.isFinite(prepare?.etaSeconds) ? "Estimating ETA" : "";
+    target.append(node("span", [estimate, pending].filter(Boolean).join(" · ")));
+  }
+  if (errors.length) target.append(node("span", errors.join(" · ")));
+}
+
+window.addEventListener("scroll", hideSizeBreakdown, true);
+window.addEventListener("resize", hideSizeBreakdown);
 
 function date(value, includeTime = true) {
   const timestamp = new Date(value);
@@ -192,7 +303,9 @@ function torrentRow(torrent) {
   dateCell.append(created);
 
   const row = node("tr");
-  row.append(name, state, node("td", bytes(torrent.size)), transfer, dateCell);
+  const size = node("td");
+  size.append(sizeValue(torrent));
+  row.append(name, state, size, transfer, dateCell);
   return row;
 }
 
@@ -206,12 +319,13 @@ function startList() {
   const sort = setupTableSort(table, {
     name: (torrent) => torrent.name || torrent.infoHash,
     status: torrentStatus,
-    size: (torrent) => torrent.size,
+    size: totalSize,
     progress: (torrent) => percent(torrent.progress),
     created: (torrent) => Date.parse(torrent.createdAt) || 0,
   }, "name", 1, render);
 
   function render() {
+    if (sizeAnchor && byId("torrents").contains(sizeAnchor)) hideSizeBreakdown();
     if (!torrents) return;
 
     const term = search.value.trim().toLowerCase();
@@ -247,7 +361,10 @@ function showStats(serviceStats) {
   const formatter = new Intl.NumberFormat();
   byId("stat-torrents").textContent = formatter.format(serviceStats.torrentsCount);
   byId("stat-files").textContent = formatter.format(serviceStats.filesCount);
-  byId("stat-size").textContent = serviceStats.totalSize;
+  const storage = serviceStats.storage;
+  byId("stat-size").textContent = storageTotal(storage.original + storage.prepared, storage.preparedPending);
+  describeSize(byId("stat-storage"), storage.original, storage.prepared, storage.preparedPending, storage.available);
+  renderPrepareStats(byId("stat-prepare"), serviceStats.preparation);
   byId("stat-downloading").textContent = formatter.format(serviceStats.downloadingCount);
   byId("stat-seeding").textContent = formatter.format(serviceStats.seedingCount);
   byId("stat-download-speed").textContent = bytes(serviceStats.downloadRate) + "/s";
@@ -374,6 +491,7 @@ function addFact(facts, label, value, className) {
 }
 
 function renderFacts(torrent) {
+  if (sizeAnchor && byId("detail-content").contains(sizeAnchor)) hideSizeBreakdown();
   const facts = byId("torrent-info");
   const badge = byId("torrent-summary-status");
   badge.textContent = torrentStatus(torrent);
@@ -384,7 +502,10 @@ function renderFacts(torrent) {
   appendProgress(progress, torrent.progress, "Torrent download progress", torrent.completed);
 
   facts.replaceChildren();
-  addFact(facts, "Size", bytes(torrent.size));
+  addFact(facts, "Size", sizeValue(torrent));
+  const preparation = node("div", undefined, "prepare-stats");
+  renderPrepareStats(preparation, torrent.preparation);
+  addFact(facts, "Preparing", preparation);
   addFact(facts, "Seeding", torrent.seedingPaused ? "Paused" : torrent.uploadPaused ? "Paused globally" : "Enabled");
   addFact(facts, "Added", date(torrent.createdAt));
   addFact(facts, "Info hash", torrent.infoHash, "info-hash");
@@ -410,10 +531,22 @@ function fileStatus(file, torrent) {
 function fileWatchBadge(history) {
   const started = Boolean(history);
   const completed = Boolean(history?.completed);
-  const label = completed ? "Watched" : started ? "Watched till " + watchPosition(history.position) : "Unwatched";
-  const badge = node("span", label, "badge watch-badge");
-  badge.dataset.watchState = completed ? "complete" : started ? "partial" : "unwatched";
-  return badge;
+  if (!started || completed) {
+    const badge = node("span", completed ? "Watched" : "Unwatched", "badge watch-badge");
+    badge.dataset.watchState = completed ? "complete" : "unwatched";
+    return badge;
+  }
+
+  const watched = Math.min(99, Math.round(100 * history.position / history.duration));
+  const progress = node("span", undefined, "watch-badge viewing-progress");
+  progress.dataset.watchState = "partial";
+  progress.title = playbackTime(history.position) + " / " + playbackTime(history.duration);
+  const bar = node("span");
+  bar.style.width = watched + "%";
+  const track = node("span", undefined, "viewing-track");
+  track.append(bar);
+  progress.append(node("strong", watched + "%"), " · ", playbackTime(history.position), track);
+  return progress;
 }
 
 function fileRow(file, torrent, setPriority) {
@@ -435,11 +568,34 @@ function fileRow(file, torrent, setPriority) {
   }
 
   const progress = node("td");
-  if (!file.completed) progress.append(node("div", fileStatus(file, torrent), "file-info"));
-  appendProgress(progress, file.progress, file.name + " download progress", file.completed);
+  if (!file.completed) {
+    progress.append(node("div", fileStatus(file, torrent), "file-info"));
+  } else if (file.preparation) {
+    const labels = {
+      queued: "Queued for preparation",
+      preparing: "Preparing",
+      failed: "Preparation failed",
+    };
+    const label = labels[file.preparation];
+    if (label) {
+      const estimate = prepareEstimate(file.preparePercent, file.prepareETASeconds);
+      progress.append(node("div", estimate ? label + " · " + estimate : label, "file-info"));
+    }
+  }
+  if (file.completed) {
+    const done = node("span", "✓", "download-complete");
+    done.setAttribute("role", "img");
+    done.setAttribute("aria-label", "Downloaded");
+    done.title = "Downloaded";
+    progress.append(done);
+  } else {
+    appendProgress(progress, file.progress, file.name + " download progress", false);
+  }
 
+  const size = node("td");
+  size.append(sizeValue(file, torrent.preparedSizePending));
   const actionsCell = node("td");
-  row.append(name, node("td", bytes(file.size)), viewing, progress, actionsCell);
+  row.append(name, size, viewing, progress, actionsCell);
 
   if (!/^[A-Za-z0-9_-]+={0,2}$/.test(file.pathHash ?? "")) return row;
 
@@ -543,13 +699,14 @@ function startDetail(encodedHash) {
   const pause = byId("pause-torrent");
   const pauseSeeding = byId("pause-torrent-seeding");
   const deleteButton = byId("delete-torrent");
+  const prepareOptions = [...document.querySelectorAll("[data-prepare-option]")];
   const search = byId("file-search");
   let torrent;
   let busy = false;
   let revision = 0;
   const sort = setupTableSort(byId("files").closest("table"), {
     name: (file) => file.name || file.path,
-    size: (file) => file.size,
+    size: totalSize,
     viewing: (file) => {
       if (!file.mimetype?.startsWith("video/")) return 0;
       const history = torrent.watchProgress?.[file.pathHash];
@@ -571,6 +728,13 @@ function startDetail(encodedHash) {
     pause.disabled = disabled;
     pauseSeeding.disabled = disabled;
     deleteButton.disabled = disabled;
+    const prepare = torrent?.prepare ?? {};
+    const needsOriginal = Boolean(prepare.reduced || prepare.saver || prepare.mono);
+    for (const input of prepareOptions) {
+      const required = input.dataset.prepareOption === "original" && needsOriginal;
+      if (!disabled) input.checked = required || Boolean(prepare[input.dataset.prepareOption]);
+      input.disabled = disabled || required;
+    }
     for (const button of byId("files").querySelectorAll("[data-priority]")) button.disabled = disabled;
   }
 
@@ -621,6 +785,15 @@ function startDetail(encodedHash) {
     return change(() => updateBoolean(path + "/priority", { priority }), "Could not change file priority.");
   }
 
+  for (const input of prepareOptions) {
+    input.addEventListener("change", () => {
+      if (!torrent) return;
+      const options = { ...torrent.prepare, [input.dataset.prepareOption]: input.checked };
+      void change(() => updateBoolean(torrentURL(torrent.infoHash) + "/prepare", options),
+        "Could not update Prepare settings.");
+    });
+  }
+
   search.addEventListener("input", render);
   pause.addEventListener("click", () => void change(
     () => updateBoolean(torrentURL(torrent.infoHash) + "/pause", { paused: !torrent.paused }),
@@ -638,13 +811,6 @@ function startDetail(encodedHash) {
   void refresh();
 }
 
-function watchPosition(seconds) {
-  const total = Math.floor(seconds);
-  const twoDigits = (value) => String(value).padStart(2, "0");
-  if (total >= 3600) return Math.floor(total / 3600) + ":" + twoDigits(Math.floor(total / 60) % 60) + ":" + twoDigits(total % 60);
-  return Math.floor(total / 60) + ":" + twoDigits(total % 60);
-}
-
 function historyRow(entry) {
   const row = node("tr");
   const title = node("td");
@@ -654,16 +820,19 @@ function historyRow(entry) {
     link.target = "_blank";
     link.rel = "noopener";
     title.append(link);
+    if (entry.hasEpisodes) {
+      const episodes = node("a", "View episodes →", "episode-link");
+      episodes.href = appURL(torrentURL(entry.torrentHash));
+      title.append(episodes);
+    }
   } else {
     title.append(node("span", entry.title, "file-name"), node("div", "File unavailable", "file-info"));
   }
 
   const state = node("td");
-  const badge = node("span", entry.completed ? "Watched" : "In progress", "badge");
-  badge.classList.toggle("completed", entry.completed);
-  state.append(badge);
-  if (entry.position + 1 < entry.duration) {
-    state.append(node("div", watchPosition(entry.position) + " / " + watchPosition(entry.duration), "progress-details"));
+  state.append(fileWatchBadge(entry));
+  if (entry.completed && entry.position + 1 < entry.duration) {
+    state.append(node("div", playbackTime(entry.position) + " / " + playbackTime(entry.duration), "progress-details"));
   }
 
   row.append(title, state, node("td", date(entry.updatedAt)));
@@ -674,20 +843,37 @@ async function startHistory() {
   const list = byId("history-entries");
   const table = list.closest("table");
   const feedback = byId("history-status");
+  const filters = byId("history-filter");
+  const all = byId("history-all");
+  const unfinished = byId("history-unfinished");
+  let inProgress = false;
   let entries = [];
 
   const sort = setupTableSort(table, {
     name: (entry) => entry.title,
     status: (entry) => Number(entry.completed),
     date: (entry) => entry.updatedAt,
-  }, "date", -1, () => list.replaceChildren(...sort(entries).map(historyRow)));
+  }, "date", -1, render);
+
+  function render() {
+    const visible = inProgress ? entries.filter((entry) => !entry.completed) : entries;
+    all.setAttribute("aria-pressed", String(!inProgress));
+    unfinished.setAttribute("aria-pressed", String(inProgress));
+    list.replaceChildren(...sort(visible).map(historyRow));
+    table.hidden = visible.length === 0;
+    status(feedback, visible.length ? "" : inProgress ? "No videos in progress." : "No videos watched yet.");
+  }
+
+  all.addEventListener("click", () => { inProgress = false; render(); });
+  unfinished.addEventListener("click", () => { inProgress = true; render(); });
 
   try {
     const response = await request("/watch-history");
     entries = await response.json();
-    list.replaceChildren(...sort(entries).map(historyRow));
-    table.hidden = entries.length === 0;
-    status(feedback, entries.length ? "" : "No videos watched yet.");
+    all.textContent = "All · " + entries.length;
+    unfinished.textContent = "In progress · " + entries.filter((entry) => !entry.completed).length;
+    filters.hidden = !entries.length;
+    render();
   } catch (error) {
     status(feedback, "Could not load watch history. " + error.message, true);
   }

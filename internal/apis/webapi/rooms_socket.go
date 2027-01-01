@@ -14,21 +14,18 @@ func (r *Presentation) roomSocket(ctx context.Context, c fiber.Ctx) error {
 	}
 
 	access := fiber.Locals[roomAccess](c, roomAccessKey{})
+	token := c.Cookies(r.sessionCookieName())
 
 	return websocket.New(func(conn *websocket.Conn) {
-		serveRoomSocket(ctx, conn, access)
+		r.serveRoomSocket(ctx, conn, access, token)
 	})(c)
 }
 
-func serveRoomSocket(ctx context.Context, conn *websocket.Conn, access roomAccess) {
+func (r *Presentation) serveRoomSocket(ctx context.Context, conn *websocket.Conn, access roomAccess, token string) {
 	defer conn.Close()
 
 	room := access.room
 	viewer := access.nickname
-
-	if access.host {
-		viewer = ""
-	}
 
 	if !room.connect(viewer) {
 		closeRoomSocket(conn, 1013, "Room is full")
@@ -51,8 +48,15 @@ func serveRoomSocket(ctx context.Context, conn *websocket.Conn, access roomAcces
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
+	var file string
+
 	for {
 		snapshot, changed, open := room.snapshot()
+		if file != "" && file != snapshot.File {
+			snapshot.DelayMs = room.reserveJoin(time.Now()).Milliseconds()
+		}
+
+		file = snapshot.File
 
 		err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err != nil {
@@ -77,6 +81,12 @@ func serveRoomSocket(ctx context.Context, conn *websocket.Conn, access roomAcces
 			return
 		case <-changed:
 		case <-ticker.C:
+			_, err = r.authService.SessionProfile(ctx, token)
+			if err != nil {
+				closeRoomSocket(conn, 1008, "Sign in again")
+
+				return
+			}
 		}
 	}
 }

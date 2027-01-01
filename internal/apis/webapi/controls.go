@@ -4,6 +4,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/teadove/torrentor/internal/dto"
 	"github.com/teadove/torrentor/internal/services/torrentorservice"
 )
 
@@ -109,4 +110,23 @@ func downloadControlError(err error) error {
 	default:
 		return errors.Wrap(err, "update download control")
 	}
+}
+
+func (r *Presentation) setTorrentPrepare(c fiber.Ctx) error {
+	infoHash, err := getInfoHashParams(c)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	request, err := parseJSON[dto.PrepareOptions](c, r.validator)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	err = r.torrentorService.SetTorrentPrepare(c.Context(), infoHash, request)
+	if err != nil {
+		return downloadControlError(err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
 }

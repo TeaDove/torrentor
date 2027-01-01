@@ -19,6 +19,7 @@ type Settings struct {
 	AdminPassword string `env:"ADMIN_PASSWORD"`
 	SecureCookies bool   `env:"SECURE_COOKIES" envDefault:"true"`
 	BasePath      string `env:"BASE_PATH"`
+	HLSMbps       uint16 `env:"HLS_MBPS"`
 }
 
 func Load() (Settings, error) {

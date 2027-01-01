@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="{{login_class}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,6 +23,7 @@
     <section class="panel login-panel" aria-labelledby="login-title">
       <h1 id="login-title">Sign in</h1>
       <form id="login-form" class="auth-form" method="post" action="api/login">
+        <input type="hidden" name="next" value="{{next}}">
         <div class="auth-field">
           <label for="nickname">Nickname</label>
           <input class="field" id="nickname" name="nickname" autocomplete="username" maxlength="40" required>
@@ -32,9 +33,8 @@
           <input class="field" id="password" name="password" type="password" autocomplete="current-password" required>
         </div>
         <button class="button primary" type="submit">Sign in</button>
-        <p id="login-status" class="feedback" role="status" hidden></p>
+        <p id="login-status" class="feedback error" role="status" {{feedback_hidden}}>{{feedback}}</p>
       </form>
-      <noscript>Enable JavaScript to sign in.</noscript>
     </section>
   </main>
 </body>

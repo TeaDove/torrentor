@@ -29,8 +29,7 @@ func TestGruvboxMigrationPreservesProfilesAndSessions(t *testing.T) {
 	session, err := old.Login(ctx, nickname, password, "")
 	require.NoError(t, err)
 
-	preferences := Preferences{Theme: "dark", ShowServiceStats: false}
-	_, err = old.UpdatePreferences(ctx, nickname, preferences)
+	_, err = db.ExecContext(ctx, "UPDATE profiles SET theme = 'dark', show_service_stats = 0")
 	require.NoError(t, err)
 	require.NoError(t, old.UpdateSubtitleSize(ctx, nickname, "large"))
 	require.NoError(t, old.Close())
@@ -40,15 +39,17 @@ func TestGruvboxMigrationPreservesProfilesAndSessions(t *testing.T) {
 
 	profile, err := current.SessionProfile(ctx, session.Token)
 	require.NoError(t, err)
+
+	preferences := Preferences{Theme: "gruvbox", ShowServiceStats: false}
 	require.Equal(t, preferences, profile.Preferences)
 
 	playback, err := current.PlaybackPreferences(ctx, nickname, "fixture torrent", "fixture video")
 	require.NoError(t, err)
 	require.Equal(t, "large", playback.SubtitleSize)
 
-	preferences.Theme = "gruvbox"
-	_, err = current.UpdatePreferences(ctx, nickname, preferences)
+	persisted, err := current.UpdatePreferences(ctx, nickname, Preferences{Theme: "dark"})
 	require.NoError(t, err)
+	require.Equal(t, preferences, persisted.Preferences)
 	require.NoError(t, current.Close())
 
 	reopened, err := New(ctx, directory, password)

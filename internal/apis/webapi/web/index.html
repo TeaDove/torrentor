@@ -67,7 +67,8 @@
           <dl id="stats" class="metrics" hidden>
             <div><dt>Torrents</dt><dd id="stat-torrents"></dd></div>
             <div><dt>Files</dt><dd id="stat-files"></dd></div>
-            <div><dt>Total size</dt><dd id="stat-size"></dd></div>
+            <div id="stat-storage" tabindex="0"><dt>Size</dt><dd id="stat-size"></dd></div>
+            <div><dt>Preparing</dt><dd id="stat-prepare" class="prepare-stats"></dd></div>
             <div><dt>Downloading</dt><dd id="stat-downloading"></dd></div>
             <div><dt>Seeding</dt><dd id="stat-seeding"></dd></div>
             <div><dt>Download speed</dt><dd id="stat-download-speed"></dd></div>
@@ -126,13 +127,33 @@
           </div>
           <div id="torrent-progress"></div>
           <dl id="torrent-info" class="torrent-info"></dl>
-          <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
+          <div class="torrent-summary-actions">
+            <details class="prepare-settings">
+              <summary class="button secondary">Prepare</summary>
+              <fieldset>
+                <legend>Prepare profiles</legend>
+                <label><input type="checkbox" data-prepare-option="original"> Original playback</label>
+                <label><input type="checkbox" data-prepare-option="reduced"> 80% bitrate</label>
+                <label><input type="checkbox" data-prepare-option="saver"> 50% bitrate</label>
+                <label><input type="checkbox" data-prepare-option="mono"> Mono audio</label>
+                <p class="file-info">Selected profiles prepare automatically after each download.
+                  Reduced video and mono use Original playback.</p>
+              </fieldset>
+            </details>
+            <button id="delete-torrent" type="button" class="button danger">Delete torrent</button>
+          </div>
         </aside>
       </div>
     </section>
     <section id="history" hidden>
       <a class="back-link" href="./">← All torrents</a>
-      <div class="page-heading"><h1 id="history-heading">Watch history</h1></div>
+      <div class="page-heading">
+        <h1 id="history-heading">Watch history</h1>
+        <div id="history-filter" role="group" aria-label="Filter history" hidden>
+          <button type="button" id="history-all" aria-pressed="true">All</button>
+          <button type="button" id="history-unfinished" aria-pressed="false">In progress</button>
+        </div>
+      </div>
       <div class="panel">
         <p id="history-status" class="list-feedback feedback" role="status">Loading watch history…</p>
         <table class="history-table" aria-labelledby="history-heading" hidden>
@@ -150,6 +171,7 @@
     </section>
     <noscript>Enable JavaScript to use Torrentor.</noscript>
   </main>
+  <div id="size-breakdown" class="size-breakdown" role="tooltip" hidden></div>
 
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <form method="dialog" class="dialog-content">
