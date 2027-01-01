@@ -130,3 +130,40 @@
 .tv .feedback.error { color: #fb806d; }
 .tv a:focus, .tv button:focus, .tv input:focus, .tv video:focus { outline: 4px solid #fabd2f; }
 .tv a.tv-item:hover, .tv a.tv-item:focus { background: #504945; }
+
+.tv #tv-feedback { color: #fabd2f; margin: 8px 0; }
+.tv #tv-feedback:empty { display: none; }
+.tv .tv-settings label { display: inline-block; margin: 10px 24px 4px 0; color: #d5c4a1; }
+.tv .tv-settings select {
+  display: block;
+  background: #32302f;
+  color: #fbf1c7;
+  border: 1px solid #665c54;
+  border-radius: 8px;
+  padding: 10px 14px;
+  min-width: 150px;
+  max-width: 340px;
+  margin-top: 6px;
+  font: inherit;
+}
+.tv select:focus { outline: 4px solid #fabd2f; }
+.tv .tv-watch header { padding: 8px 4%; }
+.tv .tv-watch main { width: 92%; margin: 12px auto; }
+.tv .tv-title { line-height: 42px; margin-bottom: 12px; }
+.tv .tv-title a { float: left; }
+.tv .tv-title .tv-original { float: right; }
+.tv .tv-title h1 {
+  margin: 0 170px 0 210px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 26px;
+  text-align: center;
+}
+.tv #tv-video { max-height: 64vh; }
+.tv #tv-video:-webkit-full-screen { max-height: none; }
+.tv #tv-video:fullscreen { max-height: none; }
+@media (max-width: 1400px) {
+  .tv .tv-settings label { margin-right: 12px; }
+  .tv .tv-settings select { max-width: 27vw; }
+}

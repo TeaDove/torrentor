@@ -21,3 +21,16 @@ func TestSegmentSocketRequiresSessionAndOrigin(t *testing.T) {
 
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 }
+
+func TestTVStreamsRequireSession(t *testing.T) {
+	t.Parallel()
+
+	const endpoint = "/api/torrents/0000000000000000000000000000000000000000/files/file/playback/tv/original/original/1/"
+
+	app := newAuthApp(t, t.TempDir(), fixturePassword, false, "/torrentor")
+
+	for _, asset := range []string{"index.m3u8", "0.ts"} {
+		response := exchange(t, app, http.MethodGet, "/torrentor"+endpoint+asset, "", nil)
+		require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	}
+}

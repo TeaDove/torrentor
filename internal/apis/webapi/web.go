@@ -25,6 +25,9 @@ var loginHTML string
 //go:embed web/watch.html
 var watchHTML string
 
+//go:embed web/tv.js
+var tvScript string
+
 //go:embed web/watch.js
 var watchScript string
 
@@ -98,6 +101,7 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))
 	site.Get("/assets/prepare.js", serveWebScript(prepareScript))
+	site.Get("/assets/tv.js", serveWebScript(tvScript))
 	site.Get("/assets/watch.js", serveWebScript(watchScript))
 	site.Get("/assets/player.js", serveWebScript(playerScript))
 	site.Get("/assets/segments.js", serveWebScript(segmentScript))
@@ -134,7 +138,7 @@ func (r *Presentation) watchVideo(c fiber.Ctx) error {
 	}
 
 	if tvClass(c) != "" {
-		return r.showTV(c, tvView{File: file})
+		return r.tvWatch(c, file)
 	}
 
 	return r.sendWatchVideo(c, file, nil)

@@ -25,6 +25,7 @@ type Presentation struct {
 	rooms            roomStore
 	segmentStats     segmentStats
 	tvTemplate       *template.Template
+	tvSegments       *tvCache
 }
 
 func NewPresentation(
@@ -40,6 +41,7 @@ func NewPresentation(
 		basePath:         basePath,
 		validator:        validator.New(validator.WithRequiredStructEnabled()),
 		rooms:            roomStore{rooms: make(map[string]*watchRoom)},
+		tvSegments:       newTVCache(),
 		tvTemplate:       template.Must(template.New("tv").Parse(tvHTML)),
 	}
 }
@@ -86,6 +88,8 @@ func (r *Presentation) BuildApp(ctx context.Context) *fiber.App {
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/segments", r.segmentSocket(ctx))
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/choice", r.savePlaybackChoice)
 	api.Put("/torrents/:infoHash/files/:pathHash/playback/subtitle-delay", r.saveSubtitleDelay)
+	api.Get("/torrents/:infoHash/files/:pathHash/playback/tv/:quality/:sound/:track/:asset",
+		sandboxFileResponse, r.tvAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:asset", sandboxFileResponse, r.playbackAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/media/:profile/:asset", sandboxFileResponse, r.playbackAsset)
 	api.Get("/torrents/:infoHash/files/:pathHash/playback/subtitles/:subtitleHash",

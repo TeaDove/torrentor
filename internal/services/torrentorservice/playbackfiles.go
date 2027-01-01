@@ -114,10 +114,6 @@ func matchingSidecars(video *dto.FileEntity) []dto.MediaTrack {
 }
 
 func (r *Service) PlaybackMaster(hash metainfo.Hash, pathHash, video, audio string) ([]byte, error) {
-	if (video != "" && video != VideoReduced && video != VideoSaver) || (audio != "" && audio != AudioMono) {
-		return nil, ErrInvalidPlaybackProfile
-	}
-
 	torrent, ok := r.GetTorrentByInfoHash(hash)
 	if !ok {
 		return nil, ErrDownloadNotFound
@@ -128,12 +124,47 @@ func (r *Service) PlaybackMaster(hash metainfo.Hash, pathHash, video, audio stri
 		return nil, ErrFileNotFound
 	}
 
+	tracks, err := r.readyTracks(file, video, audio)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return ffmpegservice.MasterPlaylist(playbackDirectory(file), video, audio, tracks)
+}
+
+func (r *Service) TVStream(file *dto.FileEntity, video, audio, track string) (*ffmpegservice.TVStream, error) {
+	tracks, err := r.readyTracks(file, video, audio)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	valid := len(tracks) == 0 && track == ""
+
+	for _, choice := range tracks {
+		if choice.ID == track && choice.Available {
+			valid = true
+			break
+		}
+	}
+
+	if !valid {
+		return nil, ErrInvalidPlaybackProfile
+	}
+
+	return ffmpegservice.NewTVStream(playbackDirectory(file), video, audio, track)
+}
+
+func (r *Service) readyTracks(file *dto.FileEntity, video, audio string) ([]dto.MediaTrack, error) {
+	if (video != "" && video != VideoReduced && video != VideoSaver) || (audio != "" && audio != AudioMono) {
+		return nil, ErrInvalidPlaybackProfile
+	}
+
 	playback, err := r.Playback(file)
 	if err != nil {
 		return nil, errors.Wrap(err, "get playback for HLS master")
 	}
 
-	if playback.State != PlaybackReady {
+	if playback.State != PlaybackReady || playback.Media == nil {
 		return nil, ErrPlaybackUnavailable
 	}
 
@@ -143,5 +174,5 @@ func (r *Service) PlaybackMaster(hash metainfo.Hash, pathHash, video, audio stri
 		}
 	}
 
-	return ffmpegservice.MasterPlaylist(playbackDirectory(file), video, audio, playback.Media.Audio)
+	return playback.Media.Audio, nil
 }

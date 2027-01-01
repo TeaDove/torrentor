@@ -6,7 +6,7 @@
   <title>Torrentor</title>
   <link rel="stylesheet" href="assets/auth.css">
 </head>
-<body>
+<body{{if .File}} class="tv-watch"{{end}}>
   <header>
     <form action="logout" method="post">
       <span>{{.Nickname}}</span>
@@ -16,16 +16,55 @@
   </header>
   <main>
     {{if .File}}
-      <a href="torrents/{{.File.Torrent.InfoHash.String}}">← Torrent details</a>
-      <h1>{{.File.Name}}</h1>
-      <video controls autoplay preload="metadata">
-        {{if .File.PlaybackFormat}}
-          <source src="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}/playback/media/master.m3u8"
-                  type="application/vnd.apple.mpegurl">
+      <div class="tv-title">
+        <a href="torrents/{{.File.Torrent.InfoHash.String}}">← Torrent details</a>
+        <a class="tv-original" href="{{.Player.Endpoint}}">Open original</a>
+        <h1 title="{{.File.Name}}">{{.File.Name}}</h1>
+      </div>
+      {{with .Player}}
+      <video id="tv-video" controls autoplay preload="metadata"
+             data-endpoint="{{.Endpoint}}" data-resume="{{.Resume}}" data-clock="{{.Clock}}">
+        {{if .Source}}<source src="{{.Source}}">{{end}}
+        <source src="{{.Endpoint}}">
+        {{range .Subtitles}}
+          <track kind="subtitles" label="{{.Label}}" src="{{.Source}}" srclang="{{or .Language "und"}}"
+                 {{if .Selected}}default{{end}}>
         {{end}}
-        <source src="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}">
       </video>
-      <a class="tv-item" href="api/torrents/{{.File.Torrent.InfoHash.String}}/files/{{.File.PathHash}}">Open original</a>
+      <p id="tv-feedback" role="status"></p>
+      {{if .Source}}
+        <div class="tv-settings">
+          <label>Quality
+            <select id="tv-quality">
+              <option value="original">Original</option>
+              {{if .Reduced}}<option value="80">80%</option>{{end}}
+              {{if .Saver}}<option value="50">50%</option>{{end}}
+            </select>
+          </label>
+          {{if .Audio}}
+            <label>Audio
+              <select id="tv-audio">
+                {{range .Audio}}<option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}
+              </select>
+            </label>
+            {{if .Mono}}
+              <label>Sound
+                <select id="tv-sound"><option value="original">Original</option><option value="mono">Mono</option></select>
+              </label>
+            {{end}}
+          {{end}}
+          {{if .Subtitles}}
+            <label>Subtitles
+              <select id="tv-subtitles">
+                <option value="">Off</option>
+                {{range .Subtitles}}<option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}
+              </select>
+            </label>
+          {{end}}
+        </div>
+      {{end}}
+      <script src="assets/tv.js"></script>
+      {{end}}
     {{else if .Torrent}}
       <a href="./">← All torrents</a>
       <h1>{{.Torrent.Name}}</h1>
