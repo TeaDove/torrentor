@@ -1,4 +1,5 @@
-import { appURL, goToLogin } from "./paths.js";
+import { appURL } from "./paths.js";
+import { request as apiRequest, report } from "./request.js";
 
 const tools = document.getElementById("account-tools");
 const template = document.getElementById("account-template");
@@ -6,8 +7,6 @@ tools.replaceChildren(template.content.cloneNode(true));
 
 const preferences = document.getElementById("preferences");
 const form = document.getElementById("preferences-form");
-const feedback = document.getElementById("preferences-status");
-const accountStatus = document.getElementById("account-status");
 const theme = document.getElementById("theme");
 const showStats = document.getElementById("show-service-stats");
 const save = document.getElementById("save-preferences");
@@ -15,11 +14,8 @@ const signOut = document.getElementById("sign-out");
 
 let profile;
 
-async function request(path, options) {
-  const response = await fetch(appURL(path), options);
-  if (response.status === 401) goToLogin();
-  if (!response.ok) throw new Error("The account request failed. Try again.");
-  return response;
+function request(path, options) {
+  return apiRequest(appURL(path), options);
 }
 
 function applyPreferences(nextProfile) {
@@ -37,16 +33,9 @@ function applyPreferences(nextProfile) {
   tools.hidden = false;
 }
 
-function showError(element, error) {
-  element.textContent = error.message;
-  element.classList.add("error");
-  element.hidden = false;
-}
-
 document.getElementById("open-preferences").addEventListener("click", () => {
   theme.value = profile.theme;
   showStats.checked = profile.showServiceStats;
-  feedback.hidden = true;
   preferences.showModal();
 });
 
@@ -54,7 +43,6 @@ document.getElementById("close-preferences").addEventListener("click", () => pre
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  feedback.hidden = true;
   save.disabled = true;
 
   try {
@@ -67,21 +55,20 @@ form.addEventListener("submit", async (event) => {
     applyPreferences(await response.json());
     preferences.close();
   } catch (error) {
-    showError(feedback, error);
+    report("Could not save your settings.", error);
   } finally {
     save.disabled = false;
   }
 });
 
 signOut.addEventListener("click", async () => {
-  accountStatus.hidden = true;
   signOut.disabled = true;
 
   try {
     await request("api/logout", { method: "POST" });
     location.replace(appURL("login"));
   } catch (error) {
-    showError(accountStatus, error);
+    report("Could not sign out.", error);
     signOut.disabled = false;
   }
 });
@@ -93,7 +80,7 @@ try {
   tools.hidden = false;
   document.getElementById("open-preferences").hidden = true;
   signOut.hidden = true;
-  showError(accountStatus, error);
+  report("Could not load your account.", error);
 }
 
 const picker = document.getElementById("room-picker");
@@ -147,7 +134,7 @@ async function refreshRooms() {
     const rooms = await response.json();
     if (current === roomRequest) renderRooms(rooms);
   } catch (error) {
-    console.warn("Could not refresh rooms.", error);
+    report("Could not refresh rooms.", error);
   }
 }
 

@@ -6,8 +6,9 @@ function eta(seconds) {
   return "~" + Math.floor(minutes / 60) + " h" + (remainder ? " " + remainder + " min" : "") + " left";
 }
 
-export function prepareEstimate(percent, seconds) {
+export function prepareEstimate(percent, seconds, subtitle, subtitles) {
   const values = [];
+  if (subtitle > 0 && subtitles >= subtitle) values.push("Subtitles " + subtitle + "/" + subtitles);
   if (Number.isFinite(percent)) values.push(percent + "%");
   if (Number.isFinite(seconds)) values.push(eta(seconds));
   return values.join(" · ");

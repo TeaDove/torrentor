@@ -73,6 +73,15 @@ var authStyles string
 //go:embed web/torrentor.js
 var script string
 
+//go:embed web/feedback.css
+var feedbackStyles string
+
+//go:embed web/feedback.js
+var feedbackScript string
+
+//go:embed web/request.js
+var requestScript string
+
 //go:embed web/login.js
 var loginScript string
 
@@ -97,6 +106,9 @@ func (r *Presentation) registerWebRoutes(site fiber.Router) {
 	site.Get("/assets/torrentor.css", serveWebAsset("text/css; charset=utf-8", stylesheet))
 	site.Get("/assets/auth.css", serveWebAsset("text/css; charset=utf-8", authStyles))
 	site.Get("/assets/torrentor.js", serveWebScript(script))
+	site.Get("/assets/feedback.css", serveWebAsset("text/css; charset=utf-8", feedbackStyles))
+	site.Get("/assets/feedback.js", serveWebScript(feedbackScript))
+	site.Get("/assets/request.js", serveWebScript(requestScript))
 	site.Get("/assets/login.js", serveWebScript(loginScript))
 	site.Get("/assets/account.js", serveWebScript(accountScript))
 	site.Get("/assets/paths.js", serveWebScript(pathsScript))

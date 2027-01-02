@@ -1,3 +1,4 @@
+import { request, report } from "./request.js";
 import { appURL } from "./paths.js";
 
 const form = document.getElementById("login-form");
@@ -13,25 +14,16 @@ form.addEventListener("submit", async (event) => {
   const fields = new FormData(form);
 
   try {
-    const response = await fetch(appURL("api/login"), {
+    await request(appURL("api/login"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ nickname: fields.get("nickname"), password: fields.get("password") }),
-    });
-
-    if (response.status === 401) throw new Error("The shared password is incorrect.");
-    if (response.status === 400) {
-      const problem = await response.json();
-      throw new Error(problem.error);
-    }
-    if (!response.ok) throw new Error("Unable to sign in. Try again.");
+    }, true);
 
     const next = fields.get("next") || "";
     location.replace(appURL(next) + (next.startsWith("rooms/") ? location.hash : ""));
   } catch (error) {
-    feedback.textContent = error.message || "Unable to sign in. Try again.";
-    feedback.classList.add("error");
-    feedback.hidden = false;
+    report(error.status === 401 ? "The shared password is incorrect." : "Unable to sign in.", error);
   } finally {
     submit.disabled = false;
     submit.textContent = "Sign in";

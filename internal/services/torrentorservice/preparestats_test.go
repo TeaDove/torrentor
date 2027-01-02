@@ -73,3 +73,43 @@ func TestPrepareETAQueuesLaterProfilesBehindWaitingFiles(t *testing.T) {
 
 	require.InDelta(t, 100, estimatePrepareTime(work), 0.01)
 }
+
+func TestSubtitlePreparationInFileAndStats(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	file := &dto.FileEntity{PathHash: "video"}
+	job := &playbackJob{startedAt: now.Add(-time.Minute)}
+	plan := map[string]PlaybackState{"": PlaybackQueued}
+	download := &activeDownload{
+		playback:      map[string]*playbackJob{playbackKey(file, ""): job},
+		playbackPlans: map[string]map[string]PlaybackState{file.PathHash: plan},
+	}
+
+	job.observe(ffmpegservice.EncodeProgress{Subtitles: 2, Processed: 10, Total: 300}, now.Add(-20*time.Second))
+	job.observe(ffmpegservice.EncodeProgress{Subtitles: 2, Processed: 90, Total: 300}, now.Add(-10*time.Second))
+	require.Zero(t, job.remaining(now.Add(-10*time.Second)))
+
+	job.observe(ffmpegservice.EncodeProgress{
+		Stage: 1, Subtitles: 2, Processed: 100, Total: 300,
+	}, now.Add(-8*time.Second))
+	job.observe(ffmpegservice.EncodeProgress{Stage: 1, Subtitles: 2, Processed: 150, Total: 300}, now)
+	annotatePreparation(download, file)
+	require.Equal(t, 1, file.PrepareSubtitle)
+	require.Equal(t, 2, file.PrepareSubtitles)
+	require.Equal(t, new(50), file.PreparePercent)
+	require.Equal(t, new(int64(24)), file.PrepareETASeconds)
+
+	summary := prepareSummary{now: now}
+	summary.addFile(download, file, plan, nil, true)
+	result := summary.result()
+	require.Equal(t, 1, result.SubtitlesRunning)
+	require.Equal(t, new(50), result.Percent)
+	require.Equal(t, file.PrepareETASeconds, result.ETASeconds)
+
+	job.observe(ffmpegservice.EncodeProgress{Stage: 2, Subtitles: 2, Processed: 200, Total: 300}, now)
+	progress := jobProgress(job)
+	require.Equal(t, 2, progress.Subtitle)
+	require.Equal(t, new(66), progress.Percent)
+	require.Nil(t, progress.ETASeconds)
+}

@@ -1,7 +1,8 @@
 import { formatRate, mediaRates, requiredRate, trackNativeBuffer, transferMeter } from "./speeds.js";
 import { createHLS } from "./segments.js";
 import { prepareEstimate } from "./prepare.js";
-import { appURL, goToLogin } from "./paths.js";
+import { request, log, report } from "./request.js";
+import { appURL } from "./paths.js";
 import { setupPlayer, updateSubtitleSize } from "./player.js";
 import { setupWatchTogether } from "./watchroom.js";
 import { trackWatchProgress } from "./watchhistory.js";
@@ -32,7 +33,7 @@ const source = appURL(video.dataset.playback);
 const directMedia = video.dataset.media ? appURL(video.dataset.media) : "";
 const watchHistory = trackWatchProgress(video, appURL(video.dataset.watchSource), request, !video.dataset.room);
 setupWatchTogether(video);
-setupPlayer(video, (message) => status(message, true));
+setupPlayer(video, report);
 new ResizeObserver(() => updateSubtitleSize(video)).observe(video);
 video.addEventListener("loadedmetadata", () => updateSubtitleSize(video));
 const languageNames = typeof Intl.DisplayNames === "function"
@@ -55,22 +56,9 @@ let activeQuality = { video: "", audio: "" };
 let qualityRevision = 0;
 let tracksLoaded = false;
 
-function status(message, error = false) {
+function status(message) {
   feedback.textContent = message;
   feedback.hidden = !message;
-  feedback.classList.toggle("error", error);
-}
-
-async function request(path, options) {
-  const response = await fetch(path, options);
-
-  if (response.status === 401) {
-    goToLogin();
-    throw new Error("Sign in to continue.");
-  }
-
-  if (!response.ok) throw new Error("The playback request failed.");
-  return response;
 }
 
 function trackLabel(track, index) {
@@ -211,7 +199,7 @@ function saveSubtitleDelay() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(choice),
     }))
-    .catch(() => status("Could not save your subtitle delay.", true));
+    .catch((error) => report("Could not save your subtitle delay.", error));
 }
 
 function showPlayer(tracks, preferences) {
@@ -246,7 +234,7 @@ function showPlayer(tracks, preferences) {
       : source + "/media/subtitle-" + subtitle.id + ".vtt";
     track.addEventListener("load", () => applySubtitleTiming(track));
     track.addEventListener("error", () => {
-      if (subtitleSelect.value === subtitle.id) status("Could not load the selected subtitles.", true);
+      if (subtitleSelect.value === subtitle.id) report("Could not load the selected subtitles.");
     });
     video.append(track);
   }
@@ -275,7 +263,7 @@ function saveSubtitleSize() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ size }),
     }))
-    .catch(() => status("Could not save your subtitle size.", true));
+    .catch((error) => report("Could not save your subtitle size.", error));
 }
 
 function loadHLS() {
@@ -291,7 +279,7 @@ function loadHLS() {
 }
 
 function startHLS(Hls, manifest, onError) {
-  const hls = createHLS(Hls, manifest, transfer.add);
+  const hls = createHLS(Hls, manifest, transfer.add, log);
   destroyPlayer = () => hls.destroy();
   setAudio = (id) => {
     const index = hls.audioTracks.findIndex((track) => track.url?.endsWith("/audio-" + id + ".m3u8"));
@@ -300,7 +288,14 @@ function startHLS(Hls, manifest, onError) {
 
   hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => setAudio(audioSelect.value));
   hls.on(Hls.Events.ERROR, (_event, error) => {
-    if (error.fatal) return onError("Could not play the prepared video.");
+    const status = error.response?.code;
+    log("hls.error", { fatal: error.fatal, type: error.type, reason: error.details, segment: error.frag?.sn, status }, "warn");
+    if (error.fatal) {
+      const problem = Object.assign(new Error("Could not play the prepared video."), {
+        status, detail: error.response?.data,
+      });
+      return onError(problem);
+    }
     if (video.seeking && (error.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL ||
         error.details === Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE)) {
       video.dispatchEvent(new Event("watch-recovery-seek"));
@@ -333,8 +328,13 @@ function startNativeHLS(manifest, tracks) {
   video.src = manifest;
 }
 
-function playbackError(message) {
-  status(message, true);
+function playbackMessage(error) {
+  return error.name === "Error" && !error.status ? error.message : "Could not load the video.";
+}
+
+function playbackError(error) {
+  status("");
+  report(typeof error === "string" ? error : playbackMessage(error), error);
   retry.hidden = !source;
 }
 
@@ -354,7 +354,7 @@ function showPreparation() {
     const value = document.createElement("dd");
     value.textContent = progress.state === "ready"
       ? progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "—"
-      : progress.state;
+      : prepareEstimate(progress.percent, progress.etaSeconds, progress.subtitle, progress.subtitles) || progress.state;
     return [key, value];
   });
   prepareTimes.replaceChildren(...rows);
@@ -398,7 +398,11 @@ function renderProfileOptions() {
 
 async function loadPreparation() {
   const response = await request(source);
-  playback = await response.json();
+  const next = await response.json();
+  if (next.state !== playback?.state || next.subtitle !== playback?.subtitle || next.percent !== playback?.percent) {
+    log("prepare.progress", { state: next.state, percent: next.percent, subtitle: next.subtitle, subtitles: next.subtitles });
+  }
+  playback = next;
   showPreparation();
   renderProfileOptions();
   return playback;
@@ -417,7 +421,7 @@ async function waitForPreparation(profile, isCurrent) {
       throw new Error("Preparation failed. Check the torrent’s Prepare settings.");
     }
     const label = profile === "mono" ? "mono audio" : profile ? profile + "% bitrate" : "video and tracks";
-    const estimate = prepareEstimate(progress.percent, progress.etaSeconds);
+    const estimate = prepareEstimate(progress.percent, progress.etaSeconds, progress.subtitle, progress.subtitles);
     const details = estimate || (progress.elapsedMillis ? formatPrepareTime(progress.elapsedMillis) : "");
     status((progress.state === "queued" ? "Waiting to prepare " : "Preparing ") + label + "…" +
       (details ? " · " + details : ""));
@@ -442,6 +446,8 @@ async function attachQuality(quality, onError = playbackError) {
   destroyPlayer();
   transfer = transferMeter();
   nativeTransfer = direct || !Hls?.isSupported();
+  log("playback.source", { mode: direct ? "direct" : nativeTransfer ? "native" : "hls.js",
+    video: quality.video || "original", audio: quality.audio || "original", room: !!video.dataset.room });
   destroyPlayer = () => {};
   setAudio = () => {};
 
@@ -477,7 +483,7 @@ async function prepare() {
     await attachQuality(activeQuality);
     status("");
   } catch (error) {
-    playbackError(error.message);
+    playbackError(error);
   }
 }
 
@@ -496,13 +502,13 @@ function awaitQualityMetadata(quality) {
 
     function failed(message) {
       cleanup();
-      reject(new Error(typeof message === "string" ? message : "Could not load this playback quality."));
+      reject(message instanceof Error ? message : new Error("Could not load this playback quality."));
     }
 
     const timeout = setTimeout(failed, 30000);
     video.addEventListener("loadedmetadata", loaded, { once: true });
     video.addEventListener("error", failed, { once: true });
-    void attachQuality(quality, failed).catch((error) => failed(error.message));
+    void attachQuality(quality, failed).catch(failed);
   });
 }
 
@@ -527,7 +533,7 @@ async function switchQuality(quality) {
       if (!video.dataset.room && Number.isFinite(video.duration)) {
         video.currentTime = Math.min(position, video.duration);
         video.playbackRate = rate;
-        if (playing) void video.play().catch(() => {});
+        if (playing) void video.play().catch((error) => report("Press play to resume.", error));
       }
     }
   } finally {
@@ -577,7 +583,8 @@ async function selectQuality() {
     qualitySelect.value = activeQuality.video;
     soundSelect.value = activeQuality.audio;
     renderProfileOptions();
-    status(error.message, true);
+    status("");
+    report(playbackMessage(error), error);
   }
 }
 
@@ -590,7 +597,7 @@ function saveChoice() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(choice),
     }))
-    .catch(() => status("Could not save your track selection.", true));
+    .catch((error) => report("Could not save your track selection.", error));
 }
 
 function repositionPlaybackSettings() {
@@ -604,18 +611,17 @@ diagnostics.addEventListener("beforetoggle", (event) => {
   positionPlaybackSettings(diagnostics, debugButton);
   showTransferSpeed();
   speedTimer = setInterval(showTransferSpeed, 500);
-  void loadPreparation().then(showTransferSpeed).catch(() => {
-    prepareTimes.replaceChildren();
-    const message = document.getElementById("no-prepare-times");
-    message.hidden = false;
-    message.textContent = "Could not load preparation times.";
+  void loadPreparation().then(showTransferSpeed).catch((error) => {
+    report("Could not load preparation times.", error);
   });
 });
 
 controls.addEventListener("beforetoggle", (event) => {
   if (event.newState === "open") {
     positionPlaybackSettings();
-    if (!video.dataset.switchingMedia) void loadPreparation().catch(() => {});
+    if (!video.dataset.switchingMedia) {
+      void loadPreparation().catch((error) => report("Could not refresh playback settings.", error));
+    }
   } else {
     controls.querySelectorAll("details[open]").forEach((section) => { section.open = false; });
   }
@@ -658,7 +664,7 @@ renderProfileOptions();
 
 if (directMedia) {
   settingsButton.hidden = false;
-  void watchHistory.then(() => attachQuality(activeQuality));
+  void watchHistory.then(() => attachQuality(activeQuality)).catch(playbackError);
 } else {
   void prepare();
 }

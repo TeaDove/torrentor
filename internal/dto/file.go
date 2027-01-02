@@ -28,6 +28,8 @@ type FileEntity struct {
 	Priority  bool             `json:"priority"`
 	Queued    bool             `json:"queued"`
 
+	PrepareSubtitle   int    `json:"prepareSubtitle,omitempty"`
+	PrepareSubtitles  int    `json:"prepareSubtitles,omitempty"`
 	PreparePercent    *int   `json:"preparePercent,omitempty"`
 	PrepareETASeconds *int64 `json:"prepareETASeconds,omitempty"`
 	Preparation       string `json:"preparation,omitempty"`

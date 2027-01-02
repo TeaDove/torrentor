@@ -11,6 +11,7 @@ import (
 
 type EncodeProgress struct {
 	Stage     int
+	Subtitles int
 	Processed float64
 	Total     float64
 	Speed     float64
@@ -33,6 +34,34 @@ func stageProgress(
 			Speed:     speed,
 		})
 	}
+}
+
+type playbackProgress struct {
+	report    ProgressReporter
+	duration  float64
+	subtitles int
+}
+
+func (r playbackProgress) stage(index int) func(float64, float64) {
+	if r.report == nil {
+		return nil
+	}
+
+	current := EncodeProgress{Stage: index, Subtitles: r.subtitles}
+	if r.duration <= 0 {
+		r.report(current)
+
+		return nil
+	}
+
+	update := stageProgress(func(progress EncodeProgress) {
+		progress.Subtitles = r.subtitles
+		r.report(progress)
+	}, r.duration, index, 1+r.subtitles)
+
+	update(0, 0)
+
+	return update
 }
 
 type progressOutput struct {

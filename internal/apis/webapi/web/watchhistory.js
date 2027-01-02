@@ -10,7 +10,7 @@ export async function trackWatchProgress(video, endpoint, request, restore) {
     resumeAt = saved?.position ?? 0;
     observedAt = saved?.observedAt ?? 0;
   } catch (error) {
-    console.warn("Could not load watch progress.", error.message);
+    globalThis.Torrentor?.report("Could not load watch progress.", error);
   }
 
   const clock = Number(video.dataset.watchClock);
@@ -49,7 +49,7 @@ export async function trackWatchProgress(video, endpoint, request, restore) {
       body: JSON.stringify({ position, duration, completed: video.ended, observedAt }),
     }).catch((error) => {
       if (lastCheckpoint === checkpoint) lastCheckpoint = "";
-      console.warn("Could not save watch progress.", error.message);
+      globalThis.Torrentor?.report("Could not save watch progress.", error);
     });
   }
 

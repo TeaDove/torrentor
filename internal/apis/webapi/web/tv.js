@@ -19,8 +19,13 @@
     var request = new XMLHttpRequest();
     request.open("PUT", endpoint + path);
     request.setRequestHeader("Content-Type", "application/json");
-    request.onload = function () {
-      if (request.status === 401) feedback.textContent = "Sign in again to save your settings and progress.";
+    var startedAt = Date.now();
+    request.onload = request.onerror = function () {
+      window.Torrentor.log("tv.save", { path: path, status: request.status, ms: Date.now() - startedAt });
+      if (request.status >= 200 && request.status < 300) return;
+      var message = request.status === 401 ? "Sign in again to save your settings and progress." :
+        "Could not save your settings or progress.";
+      window.Torrentor.report(message, { status: request.status, detail: request.responseText });
     };
     request.send(JSON.stringify(data));
   }
@@ -71,6 +76,7 @@
       resume = video.currentTime || resume;
       playing = !video.paused;
     }
+    window.Torrentor.log("tv.stream", { quality: quality.value, mono: sound && sound.value === "mono" });
     switching = true;
     feedback.textContent = "";
     video.autoplay = false;
@@ -88,8 +94,15 @@
   video.addEventListener("ended", function () { progress(true); });
   window.addEventListener("pagehide", function () { progress(true); });
   video.addEventListener("error", function () {
-    feedback.textContent = "This TV could not load the stream. Try Open original.";
+    window.Torrentor.report("This TV could not load the stream. Try Open original.");
   });
+
+  var tracks = video.querySelectorAll("track");
+  for (var index = 0; index < tracks.length; index++) {
+    tracks[index].addEventListener("error", function () {
+      if (this.track && this.track.mode === "showing") window.Torrentor.report("Could not load the selected subtitles.");
+    });
+  }
 
   if (quality) quality.onchange = changeStream;
   if (sound) sound.onchange = changeStream;

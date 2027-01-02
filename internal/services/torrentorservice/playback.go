@@ -50,6 +50,8 @@ type playbackJob struct {
 }
 
 type PrepareProgress struct {
+	Subtitle   int           `json:"subtitle,omitempty"`
+	Subtitles  int           `json:"subtitles,omitempty"`
 	State      PlaybackState `json:"state"`
 	Percent    *int          `json:"percent,omitempty"`
 	ETASeconds *int64        `json:"etaSeconds,omitempty"`
@@ -156,6 +158,11 @@ func jobProgress(job *playbackJob) PrepareProgress {
 		return PrepareProgress{State: PlaybackQueued}
 	default:
 		progress := PrepareProgress{State: PlaybackPreparing, Elapsed: time.Since(job.startedAt).Milliseconds()}
+		if job.progress.Subtitles > 0 {
+			progress.Subtitle = job.progress.Stage
+			progress.Subtitles = job.progress.Subtitles
+		}
+
 		if job.progress.Total > 0 {
 			progress.Percent = new(min(99, int(100*job.progress.Processed/job.progress.Total)))
 

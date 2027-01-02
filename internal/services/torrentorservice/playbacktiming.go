@@ -55,6 +55,10 @@ func (r *playbackJob) observe(progress ffmpegservice.EncodeProgress, now time.Ti
 }
 
 func (r *playbackJob) remaining(now time.Time) float64 {
+	if r.progress.Subtitles > 0 && r.progress.Stage == 0 {
+		return 0
+	}
+
 	samples := r.timing.samples
 	left := r.progress.Total - r.progress.Processed
 

@@ -361,6 +361,8 @@ func annotatePreparation(download *activeDownload, file *dto.FileEntity) {
 
 		if progress.State == PlaybackPreparing {
 			file.Preparation = string(progress.State)
+			file.PrepareSubtitle = progress.Subtitle
+			file.PrepareSubtitles = progress.Subtitles
 			file.PreparePercent = progress.Percent
 			file.PrepareETASeconds = progress.ETASeconds
 

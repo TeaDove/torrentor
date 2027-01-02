@@ -75,6 +75,10 @@ func (r *prepareSummary) addFile(
 			stats.Running++
 			chain.running = true
 
+			if job.progress.Subtitles > 0 && job.progress.Stage > 0 {
+				stats.SubtitlesRunning++
+			}
+
 			if job.progress.Total > 0 {
 				progress += min(0.99, job.progress.Processed/job.progress.Total)
 			}
@@ -92,6 +96,7 @@ func (r *prepareSummary) addFile(
 	}
 
 	if inScope {
+		r.SubtitlesRunning += stats.SubtitlesRunning
 		r.Running += stats.Running
 		r.Queued += stats.Queued
 		r.Ready += stats.Ready

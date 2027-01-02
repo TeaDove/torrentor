@@ -88,7 +88,7 @@ function bufferedSeconds(media) {
   return 0;
 }
 
-export function createHLS(Hls, manifest, recordBytes = () => {}) {
+export function createHLS(Hls, manifest, recordBytes = () => {}, log = () => {}) {
   const directory = new URL(".", manifest).href;
   const endpoint = new URL("../segments?chunks=1", directory);
   endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
@@ -139,7 +139,10 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
     const current = request(names[0]);
     if (!current) return;
     const result = current.take();
-    if (hls.media?.seeking || bufferedSeconds(hls.media) >= 20) width = 1;
+    if (width > 1 && (hls.media?.seeking || bufferedSeconds(hls.media) >= 20)) {
+      width = 1;
+      log("hls.parallelism", { width, bufferSeconds: bufferedSeconds(hls.media) });
+    }
     for (let index = 1; index < width; index++) request(names[index]);
 
     if (width < parallelSegments && names[width]) {
@@ -148,6 +151,7 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
         if (bufferedSeconds(hls.media) < 12) {
           request(names[width]);
           width++;
+          log("hls.parallelism", { width, bufferSeconds: bufferedSeconds(hls.media) });
         }
       }, delay);
       timer = pending;
@@ -180,6 +184,7 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
         this.pending = null;
 
         if (!result) {
+          log("hls.httpFallback", { segment: context.frag.sn, width }, "warn");
           disabled = true;
           clear();
           this.stats.loading.start = 0;
@@ -188,6 +193,8 @@ export function createHLS(Hls, manifest, recordBytes = () => {}) {
         }
 
         const { data, start, end } = result;
+        log("hls.segment", { segment: context.frag.sn, width, bytes: data.byteLength, ms: Math.round(end - start),
+          bufferSeconds: Math.round(bufferedSeconds(hls.media)) }, "debug");
         this.stats.loaded = this.stats.total = data.byteLength;
         Object.assign(this.stats.loading, { start, first: end, end });
         callbacks.onProgress?.(this.stats, context, data, null);

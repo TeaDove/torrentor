@@ -1,24 +1,15 @@
-import { appURL, goToLogin } from "./paths.js";
+import { request as roomRequest, log, report } from "./request.js";
+import { appURL } from "./paths.js";
 
 function jsonRequest(method, body) {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-}
-
-async function roomRequest(path, options) {
-  const response = await fetch(path, options);
-  if (response.status === 401) {
-    goToLogin();
-    throw new Error("Sign in to continue.");
-  }
-
-  return response;
 }
 
 export function setupWatchTogether(video) {
   const panel = document.getElementById("watch-room");
   const status = document.getElementById("watch-room-status");
   const create = document.getElementById("watch-together");
-  setupNavigation(video, status);
+  setupNavigation(video);
 
   if (!video.dataset.room) {
     if (!video.dataset.torrent) return;
@@ -34,7 +25,6 @@ export function setupWatchTogether(video) {
           position: video.currentTime,
         }));
 
-        if (!response.ok) throw new Error("Could not create a room. Try again when the video is ready.");
         const { path, invitation } = await response.json();
         if (!invitation) return location.assign(appURL(path));
         history.replaceState(null, "", appURL(path));
@@ -45,9 +35,7 @@ export function setupWatchTogether(video) {
         create.hidden = true;
         showRoom(video, panel, status);
       } catch (error) {
-        const feedback = document.getElementById("watch-status");
-        feedback.hidden = false;
-        feedback.textContent = error.message;
+        report("Could not create a room. Try again when the video is ready.", error);
         create.disabled = false;
       }
     });
@@ -57,7 +45,7 @@ export function setupWatchTogether(video) {
   showRoom(video, panel, status);
 }
 
-function setupNavigation(video, status) {
+function setupNavigation(video) {
   const buttons = document.querySelectorAll(".watch-navigation button[data-file]");
   for (const button of buttons) {
     button.addEventListener("click", async () => {
@@ -70,12 +58,11 @@ function setupNavigation(video, status) {
       if (!video.dataset.roomRevision) return;
       for (const item of buttons) item.disabled = true;
       try {
-        const response = await roomRequest(appURL(video.dataset.room + "/video"),
+        await roomRequest(appURL(video.dataset.room + "/video"),
           jsonRequest("PUT", { file, revision: Number(video.dataset.roomRevision) }));
-        if (response.status === 409) throw new Error("The room changed or this video is not ready yet. Try again.");
-        if (!response.ok) throw new Error("Could not change the video.");
       } catch (error) {
-        status.textContent = error.message;
+        report(error.status === 409 ? "The room changed or this video is not ready yet. Try again." :
+          "Could not change the video.", error);
         for (const item of buttons) item.disabled = false;
       }
     });
@@ -97,17 +84,17 @@ function showRoom(video, panel, status) {
       await navigator.clipboard.writeText(invite.href);
       copy.textContent = "Copied";
     } catch {
-      copy.textContent = "Copy failed";
+      report("Could not copy the invitation.");
     }
     clearTimeout(resetCopy);
     resetCopy = setTimeout(() => { copy.textContent = "Copy invite"; }, 2000);
   });
 
-  setupExit(video, room, status, end);
+  setupExit(video, room, end);
   synchronizeRoom({ video, status, room, copy, end });
 }
 
-function setupExit(video, room, status, end) {
+function setupExit(video, room, end) {
   const prompt = document.getElementById("confirm-end");
   const confirm = document.getElementById("confirm-end-room");
   const cancel = document.getElementById("cancel-end");
@@ -130,11 +117,10 @@ function setupExit(video, room, status, end) {
   confirm.addEventListener("click", async () => {
     confirm.disabled = cancel.disabled = leave.disabled = true;
     try {
-      const response = await roomRequest(room, { method: "DELETE" });
-      if (!response.ok) throw new Error("Could not end the room. Try again.");
+      await roomRequest(room, { method: "DELETE" });
       location.replace(solo);
     } catch (error) {
-      status.textContent = error.message;
+      report("Could not end the room.", error);
       confirm.disabled = cancel.disabled = leave.disabled = false;
     }
   });
@@ -188,6 +174,7 @@ export function roomPlayback(video, status, join, publish, busy) {
     if ((!video.seeking || !periodic) && Number.isFinite(target) && Math.abs(video.currentTime - target) > tolerance &&
         (!periodic || canCorrect(video, target))) {
       remoteSeek = true;
+      log("room.seek", { periodic: !!periodic, from: video.currentTime, to: target });
       video.currentTime = target;
     }
     if (video.playbackRate !== snapshot.rate) video.playbackRate = snapshot.rate;
@@ -198,6 +185,7 @@ export function roomPlayback(video, status, join, publish, busy) {
       void video.play().catch((error) => {
         if (error.name !== "NotAllowedError" || current !== attempt || !snapshot?.playing ||
             !video.paused || video.dataset.switchingMedia) return;
+        log("room.autoplayBlocked", {}, "warn");
         join.hidden = false;
         status.textContent = "Press play to join.";
       });
@@ -268,11 +256,13 @@ function synchronizeRoom({ video, status, room, copy, end }) {
     sending = sending.then(async () => {
       if (changingVideo || connection !== socket || connection.readyState !== WebSocket.OPEN) return;
       const nextRevision = revision + 1;
-      const response = await roomRequest(room + "/state",
+      await roomRequest(room + "/state",
         jsonRequest("PUT", { ...playback, revision: nextRevision }));
-      if (!response.ok) throw new Error("Could not update the room.");
       revision = Math.max(revision, nextRevision);
-    }).catch(() => connection.close()).finally(() => { pending--; });
+    }).catch((error) => {
+      report("Could not update the room.", error);
+      connection.close();
+    }).finally(() => { pending--; });
   }
 
   connectRoom({ room, status, copy, end }, (connection, state) => {
@@ -313,13 +303,16 @@ function connectRoom({ room, status, copy, end }, receive, disconnect) {
   function connect() {
     if (ended) return;
     status.textContent = "Connecting…";
+    log("room.connect");
     socket = new WebSocket(url);
+    socket.addEventListener("open", () => log("room.connected"));
     socket.addEventListener("message", (event) => {
       reconnectDelay = 500;
       receive(socket, JSON.parse(event.data));
     });
 
     socket.addEventListener("close", async (event) => {
+      log("room.closed", { code: event.code, clean: event.wasClean });
       disconnect();
       if (ended) return;
       if (event.code === 1000 || await roomUnavailable(room)) {
@@ -333,6 +326,7 @@ function connectRoom({ room, status, copy, end }, receive, disconnect) {
       }
 
       status.textContent = event.code === 1013 ? "Room full. Retrying…" : "Reconnecting…";
+      report(event.code === 1013 ? "Room full. Retrying…" : "Lost the room connection. Reconnecting…");
       reconnectTimer = setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 5000);
     });
@@ -350,9 +344,14 @@ function connectRoom({ room, status, copy, end }, receive, disconnect) {
 
 async function roomUnavailable(room) {
   try {
-    const response = await roomRequest(room + "/access");
-    return response.status === 403 || response.status === 404;
-  } catch {
+    await roomRequest(room + "/access");
+    return false;
+  } catch (error) {
+    if (error.status === 403 || error.status === 404) {
+      report("The room is no longer available.", error);
+      return true;
+    }
+    report("Could not check room access.", error);
     return false;
   }
 }

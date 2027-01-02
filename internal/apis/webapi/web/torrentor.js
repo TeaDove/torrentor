@@ -1,4 +1,5 @@
-import { appURL, currentRoute, goToLogin } from "./paths.js";
+import { appURL, currentRoute } from "./paths.js";
+import { request as apiRequest, report } from "./request.js";
 import { playbackTime } from "./player.js";
 import { prepareEstimate } from "./prepare.js";
 
@@ -11,10 +12,9 @@ function node(tag, value, className) {
   return element;
 }
 
-function status(element, message, isError = false) {
+function status(element, message) {
   element.textContent = message;
   element.hidden = message === "";
-  element.classList.toggle("error", isError);
 }
 
 function bytes(value) {
@@ -125,6 +125,9 @@ function renderPrepareStats(target, prepare) {
   if (remaining || prepare?.percent !== 100) {
     target.append(node("span", running + " running · " + remaining + " left"));
   }
+  if (prepare?.subtitlesRunning) {
+    target.append(node("span", "Extracting subtitles · " + prepare.subtitlesRunning));
+  }
   if (estimate || remaining) {
     const pending = remaining && !Number.isFinite(prepare?.etaSeconds) ? "Estimating ETA" : "";
     target.append(node("span", [estimate, pending].filter(Boolean).join(" · ")));
@@ -224,13 +227,8 @@ function apiURL(path) {
   return appURL("api" + path);
 }
 
-async function request(path, options) {
-  const response = await fetch(apiURL(path), options);
-  if (response.status === 401) goToLogin();
-  if (!response.ok) {
-    throw Object.assign(new Error("Request failed (HTTP " + response.status + ")."), { status: response.status });
-  }
-  return response;
+function request(path, options) {
+  return apiRequest(apiURL(path), options);
 }
 
 function updateBoolean(path, payload) {
@@ -315,7 +313,6 @@ function startList() {
   const search = byId("torrent-search");
   const listStatus = byId("list-status");
   let torrents;
-  let loadError = "";
   const sort = setupTableSort(table, {
     name: (torrent) => torrent.name || torrent.infoHash,
     status: torrentStatus,
@@ -339,7 +336,7 @@ function startList() {
 
     table.hidden = visible.length === 0;
     const emptyMessage = torrents.length ? "No torrents match your search." : "No torrents yet. Add a magnet link to start.";
-    status(listStatus, loadError || (visible.length ? "" : emptyMessage), Boolean(loadError));
+    status(listStatus, visible.length ? "" : emptyMessage);
   }
 
   search.addEventListener("input", render);
@@ -348,11 +345,10 @@ function startList() {
     try {
       const response = await request("/torrents");
       torrents = (await response.json()) ?? [];
-      loadError = "";
       render();
     } catch (error) {
-      loadError = "Could not load torrents. " + error.message;
-      status(listStatus, loadError, true);
+      status(listStatus, "");
+      report("Could not load torrents.", error);
     }
   };
 }
@@ -406,7 +402,7 @@ function startGlobalControls(onChange) {
         settings[control.field] = paused;
         onChange();
       } catch (error) {
-        status(feedback, "Could not change " + control.label + ". " + error.message, true);
+        report("Could not change " + control.label + ".", error);
       } finally {
         changing = false;
         renderButtons();
@@ -426,8 +422,8 @@ function startGlobalControls(onChange) {
         renderButtons();
       }
     } catch (error) {
-      status(byId("stats-status"), "Could not load stats. " + error.message, true);
-      if (!settings) status(feedback, "Could not load transfer controls.", true);
+      status(byId("stats-status"), "");
+      report("Could not load service stats.", error);
     }
   };
 }
@@ -463,7 +459,7 @@ function startMagnetForm(refresh) {
       input.value = "";
       refresh();
     } catch (error) {
-      status(addStatus, "Could not add the torrent. " + error.message, true);
+      report("Could not add the torrent.", error);
     } finally {
       updateButton(false);
     }
@@ -578,7 +574,8 @@ function fileRow(file, torrent, setPriority) {
     };
     const label = labels[file.preparation];
     if (label) {
-      const estimate = prepareEstimate(file.preparePercent, file.prepareETASeconds);
+      const estimate = prepareEstimate(file.preparePercent, file.prepareETASeconds,
+        file.prepareSubtitle, file.prepareSubtitles);
       progress.append(node("div", estimate ? label + " · " + estimate : label, "file-info"));
     }
   }
@@ -754,7 +751,8 @@ function startDetail(encodedHash) {
         byId("detail-content").hidden = true;
         byId("detail-actions").hidden = true;
       }
-      status(detailStatus, "Could not load torrent details. " + error.message, true);
+      status(detailStatus, "");
+      report("Could not load torrent details.", error);
     }
   }
 
@@ -774,7 +772,7 @@ function startDetail(encodedHash) {
       }
       await load();
     } catch (error) {
-      status(actionStatus, failure + " " + error.message, true);
+      report(failure, error);
     } finally {
       busy = false;
       disableActions(false);
@@ -875,7 +873,8 @@ async function startHistory() {
     filters.hidden = !entries.length;
     render();
   } catch (error) {
-    status(feedback, "Could not load watch history. " + error.message, true);
+    status(feedback, "");
+    report("Could not load watch history.", error);
   }
 }
 

@@ -38,9 +38,15 @@ func (r *Service) PreparePlayback(
 		return dto.PlaybackMedia{}, errors.New("video stream not found")
 	}
 
-	reportProgress := stageProgress(report, metadata.Duration, 0, 1)
+	progress := playbackProgress{report: report, duration: metadata.Duration}
 
-	err = r.segmentPlayback(ctx, source, directory, format, *video, audio, reportProgress)
+	for _, stream := range subtitles {
+		if subtitleSupported(stream.CodecName) {
+			progress.subtitles++
+		}
+	}
+
+	err = r.segmentPlayback(ctx, source, directory, format, *video, audio, progress.stage(0))
 	if err != nil {
 		return dto.PlaybackMedia{}, errors.Wrap(err, "segment playback streams")
 	}
@@ -61,7 +67,7 @@ func (r *Service) PreparePlayback(
 
 	return dto.PlaybackMedia{
 		Audio:     tracks,
-		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, format, subtitles),
+		Subtitles: r.exportPlaybackSubtitles(ctx, source, directory, format, subtitles, progress),
 	}, nil
 }
 
@@ -74,7 +80,8 @@ func playbackStreams(streams []dto.Stream) (*dto.Stream, []dto.Stream, []dto.Str
 	for _, stream := range streams {
 		switch stream.CodecType {
 		case dto.CodecTypeVideo:
-			if stream.Disposition.AttachedPic == 0 && (video == nil || stream.Disposition.Default > video.Disposition.Default) {
+			if stream.Disposition.AttachedPic == 0 &&
+				(video == nil || stream.Disposition.Default > video.Disposition.Default) {
 				video = new(stream)
 			}
 		case dto.CodecTypeAudio:
@@ -134,8 +141,9 @@ func (*Service) segmentPlayback(
 func (r *Service) exportPlaybackSubtitles(
 	ctx context.Context,
 	source, directory, format string,
-	streams []dto.Stream,
+	streams []dto.Stream, progress playbackProgress,
 ) []dto.MediaTrack {
+	stage := 0
 	tracks := make([]dto.MediaTrack, 0, len(streams))
 
 	for _, stream := range streams {
@@ -146,11 +154,18 @@ func (r *Service) exportPlaybackSubtitles(
 				ffmpeg.KwArgs{streamMapOption: inputStreamID(stream), "c:s": "webvtt"},
 			).GlobalArgs("-nostdin", "-v", "error")
 
-			err := runFFmpeg(ctx, directory, output)
+			stage++
+			update := progress.stage(stage)
+
+			err := runFFmpegProgress(ctx, directory, output, update)
 			if err != nil {
 				zerolog.Ctx(ctx).Warn().Err(err).Int("stream", stream.Index).Msg("playback.subtitle.failed")
 
 				track.Available = false
+			}
+
+			if update != nil {
+				update(progress.duration, 0)
 			}
 		}
 
@@ -160,18 +175,19 @@ func (r *Service) exportPlaybackSubtitles(
 	return tracks
 }
 
+func subtitleSupported(codec string) bool {
+	switch codec {
+	case "ass", "ssa", "subrip", "webvtt", "mov_text", "text":
+		return true
+	default:
+		return false
+	}
+}
+
 func describeTrack(stream dto.Stream) dto.MediaTrack {
 	lang := language.Make(stream.Tags.Language).String()
 	if lang == "und" {
 		lang = ""
-	}
-
-	available := stream.CodecType != dto.CodecTypeSubtitle
-	if !available {
-		switch stream.CodecName {
-		case "ass", "ssa", "subrip", "webvtt", "mov_text", "text":
-			available = true
-		}
 	}
 
 	return dto.MediaTrack{
@@ -180,7 +196,7 @@ func describeTrack(stream dto.Stream) dto.MediaTrack {
 		Title:     stream.Tags.Title,
 		Default:   stream.Disposition.Default != 0,
 		Forced:    stream.Disposition.Forced != 0,
-		Available: available,
+		Available: stream.CodecType != dto.CodecTypeSubtitle || subtitleSupported(stream.CodecName),
 	}
 }
 
