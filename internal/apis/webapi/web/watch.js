@@ -289,10 +289,13 @@ function startHLS(Hls, manifest, onError) {
   hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => setAudio(audioSelect.value));
   hls.on(Hls.Events.ERROR, (_event, error) => {
     const status = error.response?.code;
-    log("hls.error", { fatal: error.fatal, type: error.type, reason: error.details, segment: error.frag?.sn, status }, "warn");
+    const url = error.response?.url || error.networkDetails?.responseURL || error.url || error.context?.url || error.frag?.url;
+    const operation = error.response ? globalThis.Torrentor.operation("GET", url) : "";
+    log("hls.error", { fatal: error.fatal, type: error.type, reason: error.details,
+      segment: error.frag?.sn, status, operation }, "warn");
     if (error.fatal) {
       const problem = Object.assign(new Error("Could not play the prepared video."), {
-        status, detail: error.response?.data,
+        status, operation, detail: error.response?.data,
       });
       return onError(problem);
     }

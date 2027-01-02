@@ -8,12 +8,6 @@ export function report(message, error) {
   globalThis.Torrentor.report(message, error);
 }
 
-function route(path) {
-  return new URL(path, document.baseURI).pathname
-    .replace(/(\/(?:torrents|files|watch|rooms|subtitles)\/)[^/]+/g, (part, prefix) =>
-      part === "/torrents/download" ? part : prefix + ":id");
-}
-
 async function problemText(response) {
   const type = response.headers.get("content-type") || "";
   if (type && !/^(?:text\/|application\/(?:[\w.-]+\+)?json)/i.test(type)) return "";
@@ -38,7 +32,7 @@ async function problemText(response) {
 
 export async function request(path, options, login = false) {
   const method = options?.method || "GET";
-  const operation = method + " " + route(path);
+  const operation = globalThis.Torrentor.operation(method, path);
   const started = performance.now();
   log("http.start", { operation }, "debug");
   let response;
@@ -47,7 +41,7 @@ export async function request(path, options, login = false) {
   } catch (error) {
     log("http.interrupted", { operation, type: error.name, ms: Math.round(performance.now() - started) }, "warn");
     if (error.name === "AbortError") throw error;
-    throw Object.assign(new Error("Network request failed."), { detail: "Check your network connection." });
+    throw Object.assign(new Error("Network request failed."), { operation, detail: "Check your network connection." });
   }
 
   log("http.finish", { operation, status: response.status, ms: Math.round(performance.now() - started) },
@@ -55,11 +49,11 @@ export async function request(path, options, login = false) {
   if (response.ok) return response;
 
   const detail = login && response.status === 401 ? "" : await problemText(response);
-  const error = Object.assign(new Error("Request failed."), { status: response.status, detail });
+  const error = Object.assign(new Error("Request failed."), { status: response.status, operation, detail });
   if (response.status === 401 && !login) {
     error.handled = true;
     try {
-      sessionStorage.setItem("login-required", "1");
+      sessionStorage.setItem("login-required", operation);
     } catch {
       log("storage.unavailable", {}, "debug");
     }

@@ -12,6 +12,17 @@
     if (write) write.call(output, "[Torrentor] " + new Date().toISOString() + " " + event, details || {});
   }
 
+  function operation(method, path) {
+    if (!path) return "";
+    var url = document.createElement("a");
+    url.href = path;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    var route = url.pathname.replace(/(\/(?:torrents|files|watch|rooms|subtitles)\/)[^/]+/g, function (part, prefix) {
+      return part === "/torrents/download" ? part : prefix + ":id";
+    });
+    return method + " " + route;
+  }
+
   function preview(value) {
     if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer && typeof TextDecoder !== "undefined") {
       value = new TextDecoder().decode(new Uint8Array(value, 0, Math.min(2048, value.byteLength)));
@@ -61,8 +72,8 @@
     if (stack && !stack.firstChild && stack.parentNode) stack.parentNode.removeChild(stack);
   }
 
-  function show(title, status, detail) {
-    var signature = title + "|" + status + "|" + detail;
+  function show(title, status, endpoint, detail) {
+    var signature = title + "|" + status + "|" + endpoint + "|" + detail;
     var now = Date.now();
     recent = recent.filter(function (entry) { return entry.until > now; });
     if (recent.some(function (entry) { return entry.signature === signature; })) return;
@@ -82,6 +93,14 @@
     };
     item.appendChild(close);
     if (status) item.appendChild(make("span", "notice-code", "HTTP " + status));
+    if (endpoint) {
+      var request = make("span", "notice-operation");
+      endpoint.split("/").forEach(function (part, index) {
+        if (index > 1) request.appendChild(document.createElement("wbr"));
+        request.appendChild(document.createTextNode((index ? "/" : "") + part));
+      });
+      item.appendChild(request);
+    }
     item.appendChild(make("strong", "notice-title", title));
     if (detail && detail !== title) item.appendChild(make("div", "notice-detail", detail));
 
@@ -100,10 +119,11 @@
   function report(title, error) {
     if (error && (error.handled || error.name === "AbortError")) return;
     var status = error && Number(error.status) || 0;
+    var endpoint = error && typeof error.operation === "string" ? error.operation : "";
     var detail = preview(error && error.detail);
     var message = title || "Something went wrong.";
-    log(message, { status: status || undefined, response: detail, type: error && error.name }, "error");
-    show(message, status || "", detail);
+    log(message, { status: status || undefined, operation: endpoint, response: detail, type: error && error.name }, "error");
+    show(message, status || "", endpoint, detail);
   }
 
   function observeVideo(video) {
@@ -123,7 +143,7 @@
       .forEach(function (name) { video.addEventListener(name, record); });
   }
 
-  window.Torrentor = { log: log, report: report, preview: preview };
+  window.Torrentor = { log: log, report: report, preview: preview, operation: operation };
   window.addEventListener("error", function (event) {
     if (event.error || event.message) report("Unexpected application error.", { name: event.error && event.error.name });
     if (event.target && event.target.tagName === "SCRIPT") report("Could not load an application script.");
@@ -141,16 +161,17 @@
     var login = document.getElementById("login-status");
     if (login) {
       try {
-        if (window.sessionStorage.getItem("login-required")) {
+        var previous = window.sessionStorage.getItem("login-required");
+        if (previous) {
           window.sessionStorage.removeItem("login-required");
-          report("Sign in to continue.", { status: 401 });
+          report("Sign in to continue.", { status: 401, operation: previous === "1" ? "" : previous });
         }
       } catch (error) {
         log("storage.unavailable", {}, "debug");
       }
     }
     if (login && !login.hidden && login.textContent) {
-      report(login.textContent);
+      report(login.textContent, { operation: operation("POST", document.getElementById("login-form").action) });
       login.hidden = true;
     }
     log("page.ready", { video: !!video, tv: document.documentElement.classList.contains("tv") });

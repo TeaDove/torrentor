@@ -49,6 +49,12 @@
   color: var(--danger, #fb806d);
 }
 
+.notice-stack .notice-operation {
+  font: 13px/1.4 monospace;
+  overflow-wrap: anywhere;
+}
+
+.notice-stack .notice-code + .notice-operation { margin-left: .65em; }
 .notice-stack .notice-detail { margin-top: 5px; color: var(--muted, #d5c4a1); }
 .notice-stack .notice-close {
   position: absolute;

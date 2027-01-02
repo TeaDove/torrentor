@@ -19,13 +19,14 @@
     var request = new XMLHttpRequest();
     request.open("PUT", endpoint + path);
     request.setRequestHeader("Content-Type", "application/json");
+    var operation = window.Torrentor.operation("PUT", endpoint + path);
     var startedAt = Date.now();
     request.onload = request.onerror = function () {
-      window.Torrentor.log("tv.save", { path: path, status: request.status, ms: Date.now() - startedAt });
+      window.Torrentor.log("tv.save", { operation: operation, status: request.status, ms: Date.now() - startedAt });
       if (request.status >= 200 && request.status < 300) return;
       var message = request.status === 401 ? "Sign in again to save your settings and progress." :
         "Could not save your settings or progress.";
-      window.Torrentor.report(message, { status: request.status, detail: request.responseText });
+      window.Torrentor.report(message, { status: request.status, operation: operation, detail: request.responseText });
     };
     request.send(JSON.stringify(data));
   }
